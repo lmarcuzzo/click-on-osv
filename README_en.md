@@ -84,6 +84,8 @@ Execute "scripts/gen-vbox-ova.sh" to generate an "ova".
 
 ## Rootless build on a modern distro (2026)
 
+Details, what was fixed and known issues: [docs/rebuild-2026.md](docs/rebuild-2026.md) (Português: [docs/rebuild-2026.pt-BR.md](docs/rebuild-2026.pt-BR.md)).
+
 `build-rootless.sh` builds everything inside an Ubuntu 14.04 chroot (gcc 4.8) using user namespaces, with no sudo or docker (tested on WSL2 Ubuntu 24.04):
 ```
 ./build-rootless.sh

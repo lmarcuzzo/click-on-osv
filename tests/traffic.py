@@ -1,4 +1,6 @@
-# Injeta frames na porta DPDK 0 (udp 5000) e conta o que sai na porta 1 (qemu envia p/ 5003)
+# [en] Injects frames into DPDK port 0 (UDP 5000) and counts what comes out of port 1 (QEMU sends to 5003)
+# [pt] Injeta frames na porta DPDK 0 (UDP 5000) e conta o que sai na porta 1 (o QEMU envia para 5003)
+# Usage/Uso: traffic.py <duration_s> <initial_delay_s>
 import socket,time,sys
 dur=float(sys.argv[1]); delay=float(sys.argv[2])
 frame=b'\xff'*6+b'\x52\x54\x00\xaa\xbb\xcc'+b'\x08\x00'+b'\x45'+b'\x00'*45

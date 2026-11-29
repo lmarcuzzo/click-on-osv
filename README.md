@@ -89,6 +89,8 @@ Mais informações sobre a compilação e execução do OSv podem ser encontrada
 
 ## Build sem root em distro moderna (2026)
 
+Detalhes, histórico das correções e problemas conhecidos: [docs/rebuild-2026.pt-BR.md](docs/rebuild-2026.pt-BR.md) (English: [docs/rebuild-2026.md](docs/rebuild-2026.md)).
+
 O script `build-rootless.sh` compila tudo dentro de um chroot Ubuntu 14.04 (gcc 4.8) usando user namespaces, sem sudo nem docker (testado em WSL2 Ubuntu 24.04):
 ```
 ./build-rootless.sh

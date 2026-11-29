@@ -1,21 +1,24 @@
 #!/bin/bash
-# Build reprodutivel do click-on-osv em distro moderna, sem root.
+# [en] Reproducible, rootless build of click-on-osv on a modern distro.
+#      Builds inside an Ubuntu 14.04 chroot (gcc 4.8, same toolchain as the
+#      Dockerfile) run in a user namespace (unshare -r): no sudo or docker needed.
+#      Tested on WSL2 Ubuntu 24.04. See docs/rebuild-2026.md.
+# [pt] Build reprodutivel do click-on-osv em distro atual, sem root.
+#      Compila num chroot Ubuntu 14.04 (gcc 4.8, mesmo toolchain do Dockerfile)
+#      dentro de um user namespace (unshare -r): sem sudo nem docker.
+#      Testado no WSL2 Ubuntu 24.04. Veja docs/rebuild-2026.pt-BR.md.
 #
-# Compila dentro de um chroot Ubuntu 14.04 (gcc 4.8, mesmo toolchain do Dockerfile)
-# executado em um user namespace (unshare -r), entao nao precisa de sudo nem docker.
-# Testado em WSL2 Ubuntu 24.04.
-#
-# Uso:  ./build-rootless.sh            (na raiz do click-on-osv)
-# Saida: images/click-on-osv.img e binary/{click,libintel_dpdk.so}
-#
-# Variaveis: CHROOT (padrao ~/.cache/coov-trusty), J (jobs, padrao nproc)
+# Usage/Uso:  ./build-rootless.sh   (from the repo root / na raiz do repo)
+# Output/Saida: images/click-on-osv.img, binary/{click,libintel_dpdk.so}
+# Env: CHROOT (default ~/.cache/coov-trusty), J (jobs, default nproc)
 set -euo pipefail
 
 COOV=$(readlink -f "$(dirname "$0")")
 CHROOT=${CHROOT:-$HOME/.cache/coov-trusty}
 J=${J:-$(nproc)}
 
-# Executa um comando como "root" dentro do chroot, com o repo montado em /work
+# [en] Run a command as "root" inside the chroot, with the repo mounted at /work
+# [pt] Executa um comando como "root" no chroot, com o repo montado em /work
 inroot() {
   unshare -r -m -p -f bash -c '
     R='"$CHROOT"'; W='"$COOV"'
@@ -30,24 +33,27 @@ inroot() {
       /bin/bash -ec "$0"' "$1"
 }
 
-echo "== Submodulos"
+echo "== Submodules"
 cd "$COOV"
 git submodule sync
 git submodule update --init --recursive
 
-echo "== Chroot Ubuntu 14.04 em $CHROOT"
+echo "== Ubuntu 14.04 chroot: $CHROOT"
 if [ ! -x "$CHROOT/usr/bin/gcc" ]; then
   mkdir -p "$CHROOT"
-  # erros de ownership no tar sao esperados (user namespace mapeia so o uid 0)
+  # [en] tar ownership errors are expected (the user namespace maps only uid 0)
+  # [pt] erros de ownership no tar sao esperados (o user namespace mapeia so o uid 0)
   curl -sSL http://cdimage.ubuntu.com/ubuntu-base/releases/14.04/release/ubuntu-base-14.04.6-base-amd64.tar.gz \
     | unshare -r tar xz -C "$CHROOT" --exclude='dev/*' || true
   inroot '
     echo "APT::Sandbox::User \"root\";" > /etc/apt/apt.conf.d/99nosandbox
-    # chown/chgrp para uid/gid != 0 falham em user namespace; vira no-op
+    # [en] chown/chgrp to uid/gid != 0 fail in a user namespace: make them no-ops
+    # [pt] chown/chgrp para uid/gid != 0 falham em user namespace: viram no-op
     for c in chown chgrp; do [ -e /bin/$c.real ] || mv /bin/$c /bin/$c.real
       printf "#!/bin/sh\n/bin/$c.real \"\$@\" 2>/dev/null; exit 0\n" > /bin/$c; chmod +x /bin/$c; done
     apt-get update
-    # qemu-system-x86 e necessario: o build do OSv sobe a imagem no QEMU para popular o ZFS
+    # [en] qemu-system-x86 is required: the OSv build boots the image in QEMU to populate ZFS
+    # [pt] qemu-system-x86 e necessario: o build do OSv boota a imagem no QEMU para popular o ZFS
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential git python libboost-all-dev genromfs autoconf libtool ant qemu-utils \
       maven libmaven-shade-plugin-java python-dpkt gawk gnutls-bin openssl python-requests \
@@ -65,7 +71,7 @@ inroot "cd /work/click && ./configure --enable-dpdk --enable-osv --enable-user-m
   && make elemlist && cd userlevel && rm -f click && make -j$J \
   && readelf -d click | grep -q libintel_dpdk.so"
 
-echo "== OSv + imagem"
+echo "== OSv + image"
 mkdir -p binary images
 cp -fa osv-dpdk/x86_64-native-osvapp-gcc/lib/libintel_dpdk.so click/userlevel/click binary/
 cp -fa binary/* osv/modules/click/

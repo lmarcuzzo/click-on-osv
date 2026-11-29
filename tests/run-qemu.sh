@@ -1,12 +1,18 @@
 #!/bin/bash
-# Sobe a imagem com 3 NICs virtio:
-#   NIC 1 -> OSv (--maxnic=1): gerencia/API REST, porta 8000 exposta em 127.0.0.1:${REST_PORT:-18000}
-#   NIC 2 -> DPDK porta 0, ligada por UDP: QEMU escuta em :5000 e envia para :5001
-#   NIC 3 -> DPDK porta 1, ligada por UDP: QEMU escuta em :5002 e envia para :5003
-# Usa KVM se /dev/kvm existir; senao TCG (lento, apenas teste funcional).
-# A CPU precisa ter SSSE3 (DPDK compilado com -march=core2), por isso -cpu host/core2duo.
+# [en] Boots the image with 3 virtio NICs:
+#   NIC 1 -> OSv (--maxnic=1): management / REST API, port 8000 on 127.0.0.1:${REST_PORT:-18000}
+#   NIC 2 -> DPDK port 0, over UDP: QEMU listens on :5000 and sends to :5001
+#   NIC 3 -> DPDK port 1, over UDP: QEMU listens on :5002 and sends to :5003
+#   Uses KVM if /dev/kvm exists, otherwise TCG (slow, functional tests only).
+#   DPDK is built with -march=core2, so the CPU needs SSSE3 (-cpu host / core2duo).
+# [pt] Boota a imagem com 3 NICs virtio:
+#   NIC 1 -> OSv (--maxnic=1): gerencia / API REST, porta 8000 em 127.0.0.1:${REST_PORT:-18000}
+#   NIC 2 -> porta DPDK 0, via UDP: o QEMU escuta em :5000 e envia para :5001
+#   NIC 3 -> porta DPDK 1, via UDP: o QEMU escuta em :5002 e envia para :5003
+#   Usa KVM se /dev/kvm existir; senao TCG (lento, so teste funcional).
+#   O DPDK e compilado com -march=core2, entao a CPU precisa de SSSE3 (-cpu host / core2duo).
 #
-# Uso: tests/run-qemu.sh [imagem] [cmdline do OSv opcional]
+# Usage/Uso: tests/run-qemu.sh [image] [optional OSv cmdline]
 set -euo pipefail
 IMG=${1:-$(dirname "$0")/../images/click-on-osv.img}
 TMP=$(mktemp --suffix=.img)
