@@ -18,7 +18,7 @@ function set_vars_and_deps {
 function build_dpdk {
   echo "Building DPDK"
   cd osv-dpdk
-  git checkout osv-head
+  # o submodulo ja aponta para o commit correto do fork (osv-head)
   make install T=$RTE_TARGET OSV_SDK=$OSV_SDK
   if [ ! -e "$RTE_SDK/x86_64-native-osvapp-gcc/lib/libintel_dpdk.so" ]; then
     echo "Error building DPDK"
