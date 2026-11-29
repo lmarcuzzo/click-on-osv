@@ -86,3 +86,22 @@ No fim, será gerada uma imagem qcow2 em build/latest/usr.img.
 Para gerar um .ova, executar "scripts/gen-vbox-ova.sh"
 
 Mais informações sobre a compilação e execução do OSv podem ser encontradas na página do [OSv](https://github.com/cloudius-systems/osv).
+
+## Build sem root em distro moderna (2026)
+
+Detalhes, histórico das correções e problemas conhecidos: [docs/rebuild-2026.pt-BR.md](docs/rebuild-2026.pt-BR.md) (English: [docs/rebuild-2026.md](docs/rebuild-2026.md)).
+
+O script `build-rootless.sh` compila tudo dentro de um chroot Ubuntu 14.04 (gcc 4.8) usando user namespaces, sem sudo nem docker (testado em WSL2 Ubuntu 24.04):
+```
+./build-rootless.sh
+```
+A imagem é gerada em `images/click-on-osv.img`.
+
+## Testes
+
+`tests/run-qemu.sh` sobe a imagem com 3 NICs virtio. A primeira fica com o OSv (`--maxnic=1`) para a API REST; as demais ficam livres para o PMD virtio do DPDK (portas 0 e 1). Com a VM rodando, `tests/rest_client.sh` grava uma função de forwarding, inicia o Click, injeta tráfego na porta 0 (`tests/traffic.py`) e confere a saída na porta 1.
+
+Observações:
+- A CPU precisa ter SSSE3 (`-cpu host` com KVM, ou `-cpu core2duo` no QEMU sem KVM).
+- O cmdline do OSv usa `;` como separador de comandos; use arquivos `.click` em vez de `click -e`.
+- As mensagens de stderr do Click (`Print`, logs do EAL) não aparecem no console do OSv; use `Script(print ...)` para depurar.

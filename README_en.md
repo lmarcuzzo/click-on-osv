@@ -81,3 +81,22 @@ cd osv
 
 Finally, a "qcow2" image will be generated at build/last/usr.img.
 Execute "scripts/gen-vbox-ova.sh" to generate an "ova".
+
+## Rootless build on a modern distro (2026)
+
+Details, what was fixed and known issues: [docs/rebuild-2026.md](docs/rebuild-2026.md) (Português: [docs/rebuild-2026.pt-BR.md](docs/rebuild-2026.pt-BR.md)).
+
+`build-rootless.sh` builds everything inside an Ubuntu 14.04 chroot (gcc 4.8) using user namespaces, with no sudo or docker (tested on WSL2 Ubuntu 24.04):
+```
+./build-rootless.sh
+```
+The image is written to `images/click-on-osv.img`.
+
+## Tests
+
+`tests/run-qemu.sh` boots the image with 3 virtio NICs. OSv keeps the first one (`--maxnic=1`) for the REST API; the others are left to DPDK's virtio PMD (ports 0 and 1). With the VM running, `tests/rest_client.sh` uploads a forwarding function, starts Click, injects traffic on port 0 (`tests/traffic.py`) and checks it comes out on port 1.
+
+Notes:
+- The CPU must support SSSE3 (`-cpu host` with KVM, or `-cpu core2duo` without KVM).
+- OSv uses `;` to separate commands on its command line; use `.click` files instead of `click -e`.
+- Click's stderr (`Print`, EAL logs) does not reach the OSv console; use `Script(print ...)` to debug.
