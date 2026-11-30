@@ -79,11 +79,13 @@ t3() {
             dut_stop_all; sync; sleep 2
             m0=$(memavail_kb); t0=$(now_ms)
             for j in $(seq $n); do dut_start $type $j $mem; done
+            local w=()     # wait only for these: a bare wait would also wait for the QEMUs
             for j in $(seq $n); do
                 ( dut_wait_mgmt $j 600 && a=$(now_ms) && dut_func $j forward && b=$(now_ms) &&
                   echo "$j $((a - t0)) $((b - t0))" > $WORK/boot$j ) &
+                w+=($!)
             done
-            wait
+            wait "${w[@]}"
             m1=$(memavail_kb); pss=0
             for j in $(seq $n); do
                 if [ -s $WORK/boot$j ]; then read jj a b < $WORK/boot$j; csv $OUT/t3_boot.csv $type $n $rep $j $a $b

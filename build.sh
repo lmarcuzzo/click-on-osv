@@ -13,7 +13,7 @@
 set -euo pipefail
 COOV=$(readlink -f "$(dirname "$0")")
 J=${J:-$(nproc)}
-CMDLINE=${CMDLINE:---rootfs=zfs --dhcp-iface=eth0 /cli}
+CMDLINE=${CMDLINE:---rootfs=zfs --dhcp-iface=eth0 --plain-iface=eth1,eth2 /cli}
 cd "$COOV"
 git submodule sync --recursive
 git submodule update --init --recursive

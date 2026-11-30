@@ -18,8 +18,12 @@ T = {1: (12.706, 63.657), 2: (4.303, 9.925), 3: (3.182, 5.841), 4: (2.776, 4.604
      29: (2.045, 2.756), 30: (2.042, 2.750)}
 
 
-def ci(values, level=95):
+LEVEL = int(os.environ.get("CI_LEVEL", "95"))   # 95 or 99 (profile CI_LEVEL)
+
+
+def ci(values, level=None):
     """(mean, half-width of the confidence interval); half-width 0 for n < 2."""
+    level = level or LEVEL
     n = len(values)
     m = statistics.fmean(values)
     if n < 2:
@@ -53,7 +57,7 @@ def fmt(m, h, scale=1, nd=3):
 
 
 def analyze(d):
-    md = ["# Benchmark results", "", f"Directory: `{d}`. Mean ± 95% confidence interval (Student t).", ""]
+    md = ["# Benchmark results", "", f"Directory: `{d}`. Mean ± {LEVEL}% confidence interval (Student t).", ""]
     plots = []
 
     r = rows(d, "t1_mfr.csv")      # dut,func,size,rep,secs,tx,rx

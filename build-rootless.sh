@@ -19,10 +19,12 @@ CHROOT=${CHROOT:-$HOME/.cache/coov-noble}
 J=${J:-$(nproc)}
 CONFS="/work/click_confs ${CLICK_CONFS_DIRS:+$(for d in $CLICK_CONFS_DIRS; do echo -n "/work/$d "; done)}"
 # [en] Kernel command line of the image: DHCP only on eth0 (management);
-#      eth1.. are router ports, without IP.  /cli = console CLI.
+#      eth1.. are router ports, without IP and without offloads
+#      (--plain-iface: frames complete on the wire).  /cli = console CLI.
 # [pt] Linha de comando da imagem: DHCP so na eth0 (gerencia); eth1.. sao
-#      portas do roteador, sem IP.  /cli = CLI do console.
-CMDLINE=${CMDLINE:---rootfs=zfs --dhcp-iface=eth0 /cli}
+#      portas do roteador, sem IP e sem offloads (--plain-iface: quadros
+#      completos no fio).  /cli = CLI do console.
+CMDLINE=${CMDLINE:---rootfs=zfs --dhcp-iface=eth0 --plain-iface=eth1,eth2 /cli}
 
 # [en] Run a command as "root" inside the chroot, with the repo mounted at /work
 # [pt] Executa um comando como "root" no chroot, com o repo montado em /work

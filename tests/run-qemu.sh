@@ -12,7 +12,7 @@
 #
 # Usage/Uso: tests/run-qemu.sh [image] [optional OSv cmdline]
 #   CONSOLE_INPUT=0: no console input (background VMs)
-#   e.g. tests/run-qemu.sh images/click-on-osv.img "--rootfs=zfs --dhcp-iface=eth0 /cli"
+#   e.g. tests/run-qemu.sh images/click-on-osv.img "--rootfs=zfs --dhcp-iface=eth0 --plain-iface=eth1,eth2 /cli"
 set -euo pipefail
 IMG=${1:-$(dirname "$0")/../images/click-on-osv.img}
 TMP=$(mktemp --suffix=.img)

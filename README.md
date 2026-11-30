@@ -8,7 +8,7 @@ English: [README_en.md](README_en.md)
 
 ## Como funciona
 
-- A **eth0** é a interface de gerência. Ela recebe IP por DHCP e atende a API REST, a interface web (porta 8000) e o ControlSocket do Click (porta 8001). A imagem boota com `--dhcp-iface=eth0`.
+- A **eth0** é a interface de gerência. Ela recebe IP por DHCP e atende a API REST, a interface web (porta 8000) e o ControlSocket do Click (porta 8001). A imagem boota com `--dhcp-iface=eth0 --plain-iface=eth1,eth2`: só a eth0 roda DHCP, e eth1/eth2 não negociam offloads com o host (quadros completos, como o Click precisa).
 - **eth1, eth2, ...** são portas do roteador, sem IP. A função abre cada uma pelo nome:
   - `FromOSvDevice(eth1)` assume a entrada da porta;
   - `ToOSvDevice(eth2)` transmite por ela;

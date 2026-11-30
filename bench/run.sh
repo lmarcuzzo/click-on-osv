@@ -45,5 +45,5 @@ for t in $TESTS; do
         dut_stop_all; net_down
     done
 done
-python3 "$BENCH/analyze.py" "$OUT" || log "analysis failed; raw CSV in $OUT"
+CI_LEVEL=${CI_LEVEL:-95} python3 "$BENCH/analyze.py" "$OUT" || log "analysis failed; raw CSV in $OUT"
 log "results in $OUT"

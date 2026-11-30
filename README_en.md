@@ -8,7 +8,7 @@ Português: [README.md](README.md)
 
 ## How it works
 
-- **eth0** is the management interface. It gets an IP by DHCP and serves the REST API, the web GUI (port 8000) and Click's ControlSocket (port 8001). The image boots with `--dhcp-iface=eth0`.
+- **eth0** is the management interface. It gets an IP by DHCP and serves the REST API, the web GUI (port 8000) and Click's ControlSocket (port 8001). The image boots with `--dhcp-iface=eth0 --plain-iface=eth1,eth2`: only eth0 runs DHCP, and eth1/eth2 negotiate no offloads with the host (complete frames, as Click needs).
 - **eth1, eth2, ...** are router ports, with no IP. A function opens them by name:
   - `FromOSvDevice(eth1)` takes over the port's input;
   - `ToOSvDevice(eth2)` transmits on it;

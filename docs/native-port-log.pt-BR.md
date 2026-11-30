@@ -85,6 +85,8 @@ O OSv agora assume todas as placas (sem `--maxnic`). A primeira (`eth0`) é a ge
 
 O OSv inicia DHCP em todas as interfaces, o que mandaria os DHCPDISCOVER do próprio OSv pelas portas do roteador. Uma nova opção de boot, `--dhcp-iface=eth0` (separada por vírgula, pode repetir), limita o DHCP às interfaces listadas (`loader.cc`, `core/dhcp.cc`, `include/osv/dhcp.hh`).
 
+As portas do roteador também não podem negociar offloads com o host. Uma segunda opção de boot, `--plain-iface=eth1,eth2`, faz isso (seção 5.1, offload de checksum).
+
 ### 4.4 Integração ao build
 
 - O módulo `click` do OSv (`modules/click/Makefile`) compila a `libosvnet.so` e depois o próprio Click, fora da árvore, a partir de `CLICK_SRC` (padrão: `../click`, o layout de submódulos do click-on-osv):
@@ -127,6 +129,7 @@ O OSv inicia DHCP em todas as interfaces, o que mandaria os DHCPDISCOVER do pró
 - **`vnf_identification` devolvia todos os campos como `"provider"`.** Bug do próprio plugin novo: uma atribuição encadeada `a = b = ""` de `json_element`s. A atribuição por cópia deles também copia o nome do campo, então todos foram renomeados. Correção: atribuir um a um.
 - **As métricas de rede davam 0** com o tráfego de teste (cerca de 50 kbit/s é 0,005% de 1 Gbit/s). Não era bug, mas escondia se a conta estava certa. A velocidade do enlace agora é configurável (`CLICK_LINK_SPEED_BPS`), o que também resolve o A12; com 100 kbit/s o tráfego de teste marca 44%.
 - **Atribuição errada, corrigida:** o item C2 foi primeiro atribuído ao OSv no `rebuild-2026.md`; os documentos agora apontam a causa real.
+- **O TCP não passava pelo Click (offload de checksum; o mesmo problema do ClickOS em 2016).** Ping e UDP do pktgen passavam, o TCP do iperf3 falhava (t5 do benchmark); a imagem DPDK de 2017 passava. O virtio-net do OSv negociava `GUEST_CSUM`, `GUEST_TSO4` e `GUEST_UFO`, então o host entregava quadros TCP com checksum parcial (só o pseudo-cabeçalho, flag `NEEDS_CSUM`) e, com tráfego TSO, quadros de 64 KB; o OSv só os marcava como válidos. O Click os encaminhava como estavam e o receptor os descartava. No outro sentido, a pilha do próprio OSv entregava checksums parciais e quadros TSO ao `FromOSvHost`. A imagem de 2017 funcionava porque o PMD virtio do DPDK não negocia offloads. O mesmo sintoma, com a mesma causa, foi discutido com os desenvolvedores do ClickOS em 2016 ([sysml/clickos#33](https://github.com/sysml/clickos/issues/33)). Correção no OSv: opção de boot `--plain-iface` (`loader.cc`, `drivers/virtio-net.cc`); as NICs listadas negociam só MAC, MRG_RXBUF e STATUS, então o host completa e segmenta os quadros e a pilha do OSv calcula os próprios checksums (`if_hwassist` = 0). A imagem boota com `--plain-iface=eth1,eth2`; a `eth0` mantém os offloads. Os testes funcionais não enxergam isso (as NICs de socket do QEMU não têm offload); o t5 do benchmark é o teste de regressão.
 
 ### 5.2 Interface web, CLI e empacotamento
 

@@ -85,6 +85,8 @@ OSv now attaches all NICs (no `--maxnic`). The first NIC (`eth0`) is management;
 
 OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER frames out of the router ports. A new boot option `--dhcp-iface=eth0` (comma separated, may repeat) limits DHCP to the listed interfaces (`loader.cc`, `core/dhcp.cc`, `include/osv/dhcp.hh`).
 
+Router ports must also negotiate no offloads with the host. A second boot option, `--plain-iface=eth1,eth2`, does that (section 5.1, checksum offload).
+
 ### 4.4 Build integration
 
 - The OSv module `click` (`modules/click/Makefile`) builds `libosvnet.so` and then Click itself, out of tree, from `CLICK_SRC` (default: `../click`, the click-on-osv submodule layout):
@@ -128,6 +130,7 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
 - **`vnf_identification` returned every field as `"provider"`.** Own bug in the new plugin: a chained assignment `a = b = ""` of `json_element`s. Their copy assignment also copies the field name, so all fields were renamed. Fix: assign one by one.
 - **Net metrics read 0** with test traffic (about 50 kbit/s is 0.005% of 1 Gbit/s). Not a bug, but it hid whether the computation was right. The link speed can now be set (`CLICK_LINK_SPEED_BPS`), which also solves A12; with 100 kbit/s the test traffic reads 44%.
 - **Wrong attribution, corrected:** item C2 above was first blamed on OSv in `rebuild-2026.md`; the documents now point to the real cause.
+- **TCP did not pass through Click (checksum offload; the same problem as ClickOS in 2016).** Ping and pktgen UDP went through, iperf3 TCP failed (benchmark t5); the 2017 DPDK image passed. OSv's virtio-net negotiated `GUEST_CSUM`, `GUEST_TSO4` and `GUEST_UFO`, so the host delivered TCP frames with a partial checksum (pseudo-header only, flag `NEEDS_CSUM`) and, with TSO traffic, 64 KB frames; OSv only marked them valid. Click forwarded them as they were and the receiver dropped them. In the other direction, OSv's own stack handed partial checksums and TSO frames to `FromOSvHost`. The 2017 image worked because the DPDK virtio PMD negotiates no offloads. The same symptom, with the same cause, was discussed with the ClickOS developers in 2016 ([sysml/clickos#33](https://github.com/sysml/clickos/issues/33)). Fix in OSv: boot option `--plain-iface` (`loader.cc`, `drivers/virtio-net.cc`); the listed NICs negotiate only MAC, MRG_RXBUF and STATUS, so the host completes and segments frames and OSv's stack computes its checksums (`if_hwassist` = 0). The image boots with `--plain-iface=eth1,eth2`; `eth0` keeps its offloads. The functional tests cannot see this (QEMU socket NICs have no offloads); benchmark t5 is the regression test.
 
 ### 5.2 GUI, CLI and packaging
 
