@@ -146,6 +146,11 @@ Problems found in this phase:
 - **Playwright waits.** `networkidle` never happens because the GUI polls all the time; wait for `load` and for specific elements. `<option>` elements never count as visible, so wait for `state="attached"`.
 - **The editor layout (G9).** The box header floats. The textarea started behind it and was pushed down by it, so it overflowed its row, and the row below was drawn on top of it. Fix: clear the float and lay the box out as a flex column.
 - **Upstream GUI bug found by the browser test:** `BatchRequests.reject` used an undefined `err`, so a failed batch threw `err is not defined` instead of reporting the error.
+- **Build from a clean clone failed: `--enable-osv requires OSV_SDK`.** The development workspace hid it. In a fresh clone, file timestamps are arbitrary, and `configure.in` came out newer than `configure`. Click's Makefile then reran the host's autoconf (2.71) and `configure` through `config.status`, and that second run did not have `OSV_SDK`. Fixes:
+  - in Click, `OSV_SDK` is now a precious variable (`AC_ARG_VAR`), so `config.status --recheck` keeps it;
+  - the OSv module calls Click's make with `AUTOCONF=:` and with `OSV_SDK` set, so the committed `configure` is never regenerated.
+
+  Checked by touching `configure.in` before a build, and then with a new clean clone (section 7).
 
 ## 6. Clean-up
 

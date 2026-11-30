@@ -15,7 +15,7 @@ mkdir -p "$OUT"
 echo "== logs in $OUT"
 
 echo "== REST + GUI"
-"$D/run-qemu.sh" "$IMG" > "$OUT/vm-rest.log" 2>&1 < /dev/zero &
+CONSOLE_INPUT=0 "$D/run-qemu.sh" "$IMG" > "$OUT/vm-rest.log" 2>&1 < /dev/null &
 VM=$!
 bash "$D/rest_client.sh" | tee "$OUT/rest.log"
 if $PY -c 'import playwright' 2>/dev/null; then
@@ -24,6 +24,7 @@ else
   echo "(playwright not installed: GUI test skipped)"
 fi
 kill $VM 2>/dev/null; wait $VM 2>/dev/null
+for i in $(seq 20); do curl -s -m 1 127.0.0.1:${REST_PORT:-18000} >/dev/null || break; sleep 1; done
 
 echo "== CLI"
 bash "$D/cli_click.sh" "$IMG" > "$OUT/cli.log"

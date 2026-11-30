@@ -145,6 +145,11 @@ Problemas encontrados nesta fase:
 - **Esperas do Playwright.** O `networkidle` nunca acontece porque a interface consulta o servidor o tempo todo; é preciso esperar o `load` e elementos específicos. Elementos `<option>` nunca contam como visíveis, então se espera `state="attached"`.
 - **O layout do editor (G9).** O cabeçalho da caixa é flutuante. O textarea começava atrás dele e era empurrado para baixo, transbordava da própria linha, e a linha de baixo era desenhada por cima. Correção: limpar o float e montar a caixa como coluna flex.
 - **Bug do osv-gui upstream achado pelo teste no navegador:** `BatchRequests.reject` usava um `err` indefinido, então um lote de requisições com falha gerava `err is not defined` em vez de informar o erro.
+- **O build a partir de um clone limpo falhou: `--enable-osv requires OSV_SDK`.** O workspace de desenvolvimento escondia isso. Num clone novo, as datas dos arquivos são arbitrárias, e o `configure.in` ficou mais novo que o `configure`. O Makefile do Click então rodou de novo o autoconf do host (2.71) e o `configure` pelo `config.status`, e essa segunda rodada não tinha `OSV_SDK`. Correções:
+  - no Click, `OSV_SDK` agora é uma variável preciosa (`AC_ARG_VAR`), então o `config.status --recheck` a mantém;
+  - o módulo do OSv chama o make do Click com `AUTOCONF=:` e com `OSV_SDK` definida, então o `configure` versionado nunca é regerado.
+
+  Conferido tocando o `configure.in` antes de um build, e depois com um novo clone limpo (seção 7).
 
 ## 6. Limpeza
 
