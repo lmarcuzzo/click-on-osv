@@ -11,7 +11,7 @@
 # ageing 0, so they flood like a hub: no MAC rewriting is needed.
 
 BENCH=${BENCH:-$(readlink -f "$(dirname "${BASH_SOURCE[0]}")")}
-WORK=${WORK:-/tmp/cobench}
+WORK=${WORK:-/dev/shm/cobench}          # tmpfs (RAM): VM disks, consoles, temporary files
 mkdir -p "$WORK"
 
 log() { echo "[$(date +%T)] $*" >&2; }
@@ -110,6 +110,12 @@ accel() { if [ -w /dev/kvm ]; then echo "-enable-kvm -cpu host"; else echo "-cpu
 dut_start() {
     local type=$1 j=$2 mem=${3:-$DUT_MEM} img ov vh=${VHOST:-on}
     img=$(readlink -f "$(dut_img $type)"); [ -f "$img" ] || die "image not found: $img"
+    # Boot from a copy in RAM ($WORK): a slow disk (e.g. a USB stick) must not
+    # end up in the boot-time measurements.  Copied once per run.
+    if [ ! -f $WORK/base-$type.img ] || [ "$img" -nt $WORK/base-$type.img ]; then
+        cp "$img" $WORK/base-$type.img
+    fi
+    img=$WORK/base-$type.img
     ov=$WORK/dut$j.qcow2
     qemu-img create -q -f qcow2 -F qcow2 -b "$img" "$ov"
     ip link show tapcob${j}a >/dev/null 2>&1 || { ip tuntap add tapcob${j}a mode tap; ip link set tapcob${j}a up; }
@@ -201,7 +207,8 @@ pgset() { local f=$1; shift; nsA sh -c "echo '$*' > $PG/$f" || die "pktgen: $f: 
 gen_init() {
     [ "${GEN:-pktgen}" = pktgen ] || return 0
     modprobe pktgen 2>/dev/null
-    nsA test -d $PG || die "pktgen not available in netns (modprobe pktgen; kernel >= 4.x)"
+    # Checked in the host namespace: each network namespace gets its own /proc/net/pktgen.
+    test -d $PG || die "pktgen not available (modprobe pktgen failed)"
 }
 
 rx_count() { nsB cat /sys/class/net/gb/statistics/rx_packets; }
