@@ -53,7 +53,9 @@ net_up() {
     net_addr forward
     # A socket on UDP port 9 in the receiver: otherwise its kernel answers every
     # generated frame with ICMP port unreachable, i.e. reverse traffic through the DUT.
-    nsB python3 -c 'import socket,time; s=socket.socket(2,2); s.bind(("",9)); time.sleep(1e9)' &
+    # Started with ip netns exec directly (it execs python, so $! is python's pid;
+    # through the nsB function $! would be a subshell and the sink would leak).
+    ip netns exec $NS_B python3 -c 'import socket,time; s=socket.socket(2,2); s.bind(("",9)); time.sleep(1e9)' </dev/null >/dev/null 2>&1 &
     echo $! > $WORK/sink.pid
 }
 
@@ -87,6 +89,18 @@ ns_mac() { ip netns exec $1 cat /sys/class/net/$2/address; }
 
 dut_mac() { printf '52:54:00:c0:%02x:%02x' "$1" "$2"; }   # dut_mac J PORT(1|2)
 dut_rest() { echo $((18000 + $1)); }
+dut_ctl() { echo $((19000 + $1)); }       # Click ControlSocket (OSv DUTs)
+# click_read J HANDLER: reads a Click handler of DUT J (e.g. in1.count).
+click_read() {
+    python3 -I - "$(dut_ctl $1)" "$2" <<'PY'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5); f = s.makefile("rwb")
+f.readline(); f.write(b"READ " + sys.argv[2].encode() + b"\n"); f.flush()
+st = f.readline().decode()
+if not st.startswith("200"): print("ERR " + st.strip()); sys.exit(1)
+n = int(f.readline().split()[1]); print(f.read(n).decode().strip())
+PY
+}
 dut_ssh() { echo $((2200 + $1)); }
 SSH_KEY=${SSH_KEY:-$BENCH/linux-dut/id_ed25519}
 dssh() { local j=$1; shift; ssh -q -i "$SSH_KEY" -p $(dut_ssh $j) -o StrictHostKeyChecking=no \
@@ -102,6 +116,19 @@ dut_img() {
 
 # dut_cpu J: host core of DUT J, word J of DUT_CPU_LIST (wraps around).
 dut_cpu() { local l=(${DUT_CPU_LIST:-1}); echo ${l[$(( ($1 - 1) % ${#l[@]} ))]}; }
+# dut_vhost_cpu J: host core of DUT J's vhost threads, word J of VHOST_CPU_LIST.
+dut_vhost_cpu() { local l=(${VHOST_CPU_LIST:-$(dut_cpu $1)}); echo ${l[$(( ($1 - 1) % ${#l[@]} ))]}; }
+
+# dut_pin_vhost J: moves DUT J's vhost threads (threads "vhost-<pid>" of the
+# QEMU process; they exist once the guest has started its NICs) to their own
+# core.  They inherit the vCPU's core from taskset otherwise, and the vCPU
+# then waits for the very thread that moves its packets (half the rate).
+dut_pin_vhost() {
+    local j=$1 t c=$(dut_vhost_cpu $1)
+    for t in /proc/$(dut_pid $j)/task/*; do
+        case $(cat $t/comm 2>/dev/null) in vhost-*) taskset -pc $c ${t##*/} >/dev/null;; esac
+    done
+}
 
 accel() { if [ -w /dev/kvm ]; then echo "-enable-kvm -cpu host"; else echo "-cpu max"; fi; }
 
@@ -120,7 +147,8 @@ dut_start() {
     qemu-img create -q -f qcow2 -F qcow2 -b "$img" "$ov"
     ip link show tapcob${j}a >/dev/null 2>&1 || { ip tuntap add tapcob${j}a mode tap; ip link set tapcob${j}a up; }
     ip link show tapcob${j}b >/dev/null 2>&1 || { ip tuntap add tapcob${j}b mode tap; ip link set tapcob${j}b up; }
-    local mgmt="hostfwd=tcp:127.0.0.1:$(dut_rest $j)-:8000"
+    # OSv: REST API (8000) and Click's ControlSocket (8001, counters).
+    local mgmt="hostfwd=tcp:127.0.0.1:$(dut_rest $j)-:8000,hostfwd=tcp:127.0.0.1:$(dut_ctl $j)-:8001"
     [ $type = linux ] && mgmt="hostfwd=tcp:127.0.0.1:$(dut_ssh $j)-:22"
     # shellcheck disable=SC2046
     taskset -c "$(dut_cpu $j)" qemu-system-x86_64 $(accel) -m $mem -smp ${DUT_SMP:-1} \
@@ -151,8 +179,8 @@ dut_wait_mgmt() {
     local j=$1 t=${2:-180} type; type=$(cat $WORK/dut$j.type)
     local end=$((SECONDS + t))
     while [ $SECONDS -lt $end ]; do
-        if [ $type = linux ]; then dssh $j true 2>/dev/null && return 0
-        else curl -s -m 2 -o /dev/null "http://127.0.0.1:$(dut_rest $j)/os/version" && return 0; fi
+        if [ $type = linux ]; then dssh $j true 2>/dev/null && { dut_pin_vhost $j; return 0; }
+        else curl -s -m 2 -o /dev/null "http://127.0.0.1:$(dut_rest $j)/os/version" && { dut_pin_vhost $j; return 0; }; fi
         sleep 0.2
     done
     return 1
@@ -246,13 +274,9 @@ gen_run() {
 
 # ---------------------------------------------------------------- CPU and memory
 
-# cpu_ticks PID: user+system ticks of the QEMU process and its vhost threads.
-cpu_ticks() {
-    local p=$1 t v
-    t=$(awk '{print $14 + $15}' /proc/$p/stat)
-    for v in $(pgrep -x "vhost-$p"); do t=$((t + $(awk '{print $14 + $15}' /proc/$v/stat))); done
-    echo $t
-}
+# cpu_ticks PID: user+system ticks of the QEMU process, all its threads
+# (vCPU, I/O, and the vhost workers, which are QEMU threads on current kernels).
+cpu_ticks() { awk '{print $14 + $15}' /proc/$1/stat; }
 
 pss_kb() { awk '/^Pss:/ {print $2}' /proc/$1/smaps_rollup; }
 memavail_kb() { awk '/^MemAvailable:/ {print $2}' /proc/meminfo; }

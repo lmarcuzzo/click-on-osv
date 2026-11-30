@@ -42,7 +42,7 @@ Cada repetição é uma linha de CSV; o [`bench/analyze.py`](../bench/analyze.py
 - O gerador e o receptor são dois network namespaces do host, `cobA` e `cobB`. O tráfego vai `ga` → bridge → `eth1` do DUT → Click → `eth2` do DUT → bridge → `gb`; com K DUTs, eles ficam encadeados por K+1 bridges.
 - As bridges têm ageing 0: inundam como um hub, então as funções não precisam reescrever endereços MAC (a mesma montagem de 2017).
 - Cada DUT também tem a `eth0` na rede user do QEMU, só para gerência: API REST (OSv, redirecionada para `127.0.0.1:18000+j`) ou ssh (Linux, `127.0.0.1:2200+j`). A função é carregada por ela (`write_file` + `start` no OSv).
-- As NICs de dados são virtio-net com vhost; cada DUT tem 1 vCPU fixada num núcleo próprio do host (`DUT_CPU_LIST`), e a thread do pktgen roda em outro (`GEN_CPU`).
+- As NICs de dados são virtio-net com vhost. Cada DUT tem 1 vCPU fixada num núcleo do host (`DUT_CPU_LIST`) e suas threads vhost fixadas em outro (`VHOST_CPU_LIST`; no host de teste, o irmão SMT, então cada DUT ocupa um núcleo físico). A thread do pktgen tem um núcleo físico próprio (`GEN_CPU`).
 - Os discos dos DUTs são overlays qcow2 de uma cópia da imagem em `/dev/shm`, para que um disco lento não entre nos tempos de boot.
 
 ### Tráfego
@@ -93,3 +93,10 @@ sudo IMG_DPDK2017=/caminho/da/2017.img bench/run.sh -p quick
 ## Resultados
 
 Pendente: as execuções `quick` e `paper` serão acrescentadas aqui, com a descrição do host.
+
+### Situação da primeira versão nativa
+
+A primeira versão nativa não supera a imagem DPDK de 2017: nas execuções preliminares (uma repetição, quadros de 64 B, mesmas condições de host) as duas encaminham mais ou menos a mesma taxa, e a nativa ainda descarta muitos quadros dentro do convidado quando sobrecarregada. Nenhuma das duas chega perto do ClickOS, que relatou taxas próximas da taxa de linha de 10 Gbit/s com seu caminho de dados netmap/VALE no Xen (Martins et al., NSDI 2014). O caminho de dados nativo precisa de mais otimização; o que já foi feito:
+
+- as threads vhost de cada DUT herdavam o núcleo da vCPU no host (`taskset` no QEMU), então a vCPU esperava pela thread que move seus pacotes; o kit agora dá a elas um núcleo próprio (`VHOST_CPU_LIST`). Só isso dobrou a taxa do native (de cerca de 160 para 320 kpps) e é uma propriedade da montagem de teste, não da plataforma;
+- em aberto: o caminho do Click nativo é mais lento que o driver (quadros descartados no anel do Click sob sobrecarga), envia um quadro por vez e copia cada quadro no envio; quando o anel de Tx do virtio enche, quem envia espera num laço de `yield()`.

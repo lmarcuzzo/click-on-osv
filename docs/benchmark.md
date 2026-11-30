@@ -42,7 +42,7 @@ Every repetition is one CSV row; [`bench/analyze.py`](../bench/analyze.py) compu
 - The generator and the receiver are two network namespaces of the host, `cobA` and `cobB`. Traffic goes `ga` → bridge → DUT `eth1` → Click → DUT `eth2` → bridge → `gb`; with K DUTs they are chained by K+1 bridges.
 - Bridges have ageing 0: they flood like a hub, so the functions do not have to rewrite MAC addresses (the same setup as 2017).
 - Each DUT also has `eth0` on QEMU user networking, used only for management: REST API (OSv, forwarded to `127.0.0.1:18000+j`) or ssh (Linux, `127.0.0.1:2200+j`). The function is loaded through it (`write_file` + `start` on OSv).
-- Data NICs are virtio-net with vhost; each DUT has 1 vCPU pinned to its own host core (`DUT_CPU_LIST`), the pktgen thread runs on another one (`GEN_CPU`).
+- Data NICs are virtio-net with vhost. Each DUT has 1 vCPU pinned to a host core (`DUT_CPU_LIST`) and its vhost threads pinned to another (`VHOST_CPU_LIST`; on the test host, the SMT sibling, so each DUT owns one physical core). The pktgen thread has its own physical core (`GEN_CPU`).
 - DUT disks are qcow2 overlays of a copy of the image in `/dev/shm`, so a slow disk does not enter the boot times.
 
 ### Traffic
@@ -93,3 +93,10 @@ sudo IMG_DPDK2017=/path/to/2017.img bench/run.sh -p quick
 ## Results
 
 Pending: the `quick` and `paper` runs will be added here with the host description.
+
+### Status of the first native version
+
+The first native version does not outperform the 2017 DPDK image: in the preliminary runs (one repetition, 64 B frames, same host conditions) both forward about the same rate, and the native one still drops many frames inside the guest under overload. Neither comes close to ClickOS, which reported rates near the 10 Gbit/s line rate with its netmap/VALE data path on Xen (Martins et al., NSDI 2014). More optimization of the native data path is needed; the work done so far:
+
+- the vhost threads of each DUT had inherited the vCPU's host core (`taskset` on QEMU), so the vCPU waited for the thread that moves its packets; the kit now gives them their own core (`VHOST_CPU_LIST`). This alone doubled the native rate (about 160 to 320 kpps) and is a property of the test setup, not of the platform;
+- open: the native Click path is slower than the driver (frames are dropped in the Click ring under overload), sends one frame at a time and copies each frame on transmit; when the virtio Tx ring is full, the sender waits in a `yield()` loop.
