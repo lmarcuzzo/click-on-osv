@@ -33,6 +33,9 @@ echo "vnf: $(curl -s $B/vnf_identification)"
 curl -s $B/metrics >/dev/null
 python3 $D/traffic.py 20 1
 echo "metrics: $(curl -s $B/metrics)"
+# Two requests within 400 ms share one sample (same time_ms).
+t1=$(curl -s $B/metrics | grep -o '"time_ms": [0-9]*'); t2=$(curl -s $B/metrics | grep -o '"time_ms": [0-9]*')
+[ "$t1" = "$t2" ] && echo "metrics cache: shared sample ok" || echo "metrics cache: FAIL ($t1 / $t2)"
 echo "stop: $(curl -s -m 30 -X POST $B/stop)"
 echo "running: $(curl -s $B/running)"
 echo "write bad: $(curl -s -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode 'content=FromOSvDevice(eth9) -> Discard;')"
