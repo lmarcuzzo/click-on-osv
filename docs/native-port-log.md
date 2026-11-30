@@ -100,7 +100,7 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
 | # | Step | Result |
 |---|---|---|
 | 1 | Build environment: Ubuntu 24.04 chroot (gcc 13, QEMU 8.2) in a user namespace, same method as for the 2017 build | ok |
-| 2 | OSv master, untouched, `image=httpserver-html5-gui,cli` | builds; boots in TCG. Two composition problems seen: httpserver started twice ("Address in use") and the REST API answered 404 (API plugins not in the image). To be fixed when the image is assembled |
+| 2 | OSv master, untouched, `image=httpserver-html5-gui,cli` | builds; boots in TCG. Two composition problems seen: httpserver started twice ("Address in use") and the REST API answered 404 (API plugins not in the image). Both were fixed when the image was assembled (step 10, N2) |
 | 3 | Click `osv-native` branch = kohler master + DHCP elements (cherry-pick of `55a9f63`) + `--enable-osv` + termination hook | done |
 | 4 | `--dhcp-iface` in OSv | done; only `eth0` runs DHCP |
 | 5 | `libosvnet` + module Makefile | done |
@@ -129,12 +129,11 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
 - **Net metrics read 0** with test traffic (about 50 kbit/s is 0.005% of 1 Gbit/s). Not a bug, but it hid whether the computation was right. The link speed can now be set (`CLICK_LINK_SPEED_BPS`), which also solves A12; with 100 kbit/s the test traffic reads 44%.
 - **Wrong attribution, corrected:** item C2 above was first blamed on OSv in `rebuild-2026.md`; the documents now point to the real cause.
 
-
 ### 5.2 GUI, CLI and packaging
 
 | # | Step | Result |
 |---|---|---|
-| 14 | Web GUI from the user's osv-gui fork (Click tab), as a submodule of OSv (`modules/httpserver-html5-gui/osv-gui`, branch `osv-native`). The dashboard code was reviewed and fixed (G1 to G9 in legacy-defects.md) | Click tab works with the native plugin |
+| 14 | Web GUI from the user's osv-gui fork (Click tab), as a submodule of OSv (`modules/httpserver-html5-gui/osv-gui`, branch `osv-native`). The dashboard code was reviewed and fixed (G1 to G11 in legacy-defects.md) | Click tab works with the native plugin |
 | 15 | Browser testing: headless Chromium through Playwright in the build chroot (`tests/gui_flow.py`, `tests/gui_shot.py`). A screenshot showed the example row overlapping the editor (G9) | after the fix, no overlap; flow "load example, Update NF, Stop NF" passes with no page errors |
 | 16 | Example selector in the editor: lists `/click_confs` through OSv's file API and loads the chosen function into the editor (applied with Update NF) | done |
 | 17 | `click` command in the console CLI (`osv/modules/cli/commands/click.lua`): status, start, stop, restart, log, metrics, show, list, load | done; tested on the serial console (`tests/cli_click.sh`) |
@@ -159,7 +158,8 @@ The old code stays on the 2017 branches and tags (`master`, `testes`, `testes-v1
 - **click `osv-native`:**
   - the upstream `elements/local` elements that the 2017 DHCP commit had deleted are restored (C7);
   - the generated `dhcp-uelem.*` and `dhcp-umain.cc` files are removed;
-  - `configure` is regenerated with autoconf 2.69, the version upstream uses, so it differs from upstream only in the `osv` parts.
+  - `configure` is regenerated with autoconf 2.69, the version upstream uses, so it differs from upstream only in the `osv` parts;
+  - upstream's GitHub Actions workflows (`.github/workflows`) are removed. The fork does not use them, and GitHub refuses to push workflow files without the token's `workflow` scope.
 - **osv-gui `osv-native`:**
   - upstream files that were changed in 2017 without effect are restored: a `console.log` in the threads graph, commented debug logs, whitespace;
   - the unused `logo_osv_bkp.png` is removed;
