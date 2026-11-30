@@ -1,0 +1,76 @@
+# Defects in the 2017 version and what was done about them
+
+*Português: [legacy-defects.pt-BR.md](legacy-defects.pt-BR.md)*
+
+Review of the 2017 code of click-on-osv and its forks (click, osv, osv-dpdk), as of tag `testes-v1`: bugs, performance problems, poor code and repository problems. Each item says whether it was solved and how.
+
+Status values:
+- **Fixed (testes-v1):** fixed in the 2017-based rebuild ([rebuild-2026.md](rebuild-2026.md)).
+- **Fixed (native):** fixed in the native OSv port, branch `osv-native` ([native-port-log.md](native-port-log.md)).
+- **Obsolete:** the code is gone because DPDK was removed.
+- **Open:** not solved yet.
+
+References such as `osv@20ddef2:path` give the commit and file where the problem is.
+
+## 1. Build and repositories
+
+| # | Defect | Impact | Status | Solution |
+|---|---|---|---|---|
+| B1 | The `osv-dpdk` submodule pointed to syuu1228's repository, so your config commit `f77da97` (OSv-specific PMD selection, `RTE_MACHINE=default`) was never built. `build.sh` also ran `git checkout osv-head` inside the submodule, overriding the pinned commit | The image was built with a different DPDK than intended | Fixed (testes-v1); Obsolete (native) | URL changed to the lmarcuzzo fork, pinned to `f77da97`, checkout removed. The native port has no DPDK |
+| B2 | The click submodule was pinned before the DHCP elements commit (`55a9f63`) | `simple_dhcp_server.click` could not load | Fixed (testes-v1, native) | Submodule bumped; in the native port the commit was cherry-picked onto Click master |
+| B3 | `-lintel_dpdk` before the object files on the link line; with `--as-needed` (Ubuntu default) the library was dropped silently (`click@6cb235d:userlevel/dpdk.mk`). The README blamed "glibc > 2.19" | `click` binary without `libintel_dpdk.so`, unusable | Fixed (testes-v1); Obsolete (native) | `-Wl,--no-as-needed` in `dpdk.mk` |
+| B4 | `configure.in` check for `librte_eal.a` commented out, and `dpdk.mk` reduced to `-lintel_dpdk` (`click@6d9549b`); the commit message itself says "Maybe DPDK support is now broken on Linux" | The fork could no longer build Click with DPDK on Linux | Obsolete (native) | The native port starts from Click master and adds a separate element group (`--enable-osv`), so Linux builds are untouched |
+| B5 | Build artifacts committed: `.o`, `.so`, `-stripped.so`, `autogen/`, `.d` in osv (`modules/httpserver-click_plugin/obj`, `modules/libtools`, ...); 35 MB `click-on-osv.qemu`, images and binaries in click-on-osv | Every build changes tracked files; large repository; binaries can drift from the sources | Partly fixed (native) | New modules ship sources only and have a `.gitignore`. The old blobs are still in the click-on-osv history (open) |
+| B6 | Bit rot: downloads over plain HTTP that now redirect; LPeg >= 1.0 breaks luajson 1.3.3 and the CLI aborts the VM | Build failure, VM crash at boot | Fixed (testes-v1); Obsolete (native) | HTTPS + `--location`, LPeg 0.12 pin. Current OSv uses the host's Lua 5.3 for the CLI |
+| B7 | Build only worked on Debian 8 / Ubuntu 14.04 hosts with root | Hard to reproduce | Fixed (testes-v1, native) | Rootless build in a chroot (user namespace); the native port builds on Ubuntu 24.04 / gcc 13 |
+| B8 | `osv@devices` (2020): `stop_click()` replaced by debug code; `.vscode/` and binaries committed | That branch cannot stop Click | Not used | Kept out of both rebuilds; the problem it explored (which driver owns which NIC) is solved by the native port (section 3) |
+
+## 2. Click (fork)
+
+| # | Defect | Impact | Status | Solution |
+|---|---|---|---|---|
+| C1 | `#if HAVE_OS` instead of `#if HAVE_OSV` (`click@6d9549b:userlevel/click.cc`) | The termination callback was never installed | Fixed in 2017 (`f4b869b`) | (already fixed in your later commit) |
+| C2 | `freopen("click_errors.txt","w",stderr)` always on when built for OSv (`click@f4b869b`) | Every Click error message went to a file: Click looked silent on the console, which made debugging very hard (it was wrongly blamed on OSv in `rebuild-2026.md`) | Fixed (native) | Opt-in: Click redirects stderr only if `CLICK_LOG_FILE` is set; the click_plugin sets it, so `/click_plugin/log` still works |
+| C3 | Termination callback `stop_on_osv()` calls `rte_eal_mp_wait_lcore()` before stopping the router | Can block the caller while lcores are running | Obsolete (native) | The new callback only sets the router's run count to STOP (same as the SIGINT handler) |
+| C4 | `DPDKDevice::NB_MBUF` changed from 65536 to 8192, hard-coded (`click@fcc4e33`) | Small shared mbuf pool: drops under load with several ports | Obsolete (native) | No mbuf pool: frames are the OSv driver's own buffers |
+| C5 | `DPDKDevice::initialize_device` appends the port id to a file `clickPorts` on every start, never read | Useless disk writes; file grows forever | Obsolete (native) | Code removed with DPDK |
+| C6 | `in_bytes`/`out_bytes` handlers added only to the DPDK elements (`click@f4b869b`), and metrics found ports by numeric element index | Metrics depended on DPDK-specific handlers | Fixed (native) | The OSv elements have standard `count`/`bytes` handlers; metrics find ports by element class |
+| C7 | 55a9f63 deleted unrelated "local" elements (bufconv, chuckcheck, copyflowid, copytcpseq, webgen, ...) while adding DHCP | Those elements are no longer available | Open (kept as in your fork) | — |
+
+## 3. Data path and performance
+
+| # | Defect | Impact | Status | Solution |
+|---|---|---|---|---|
+| P1 | NIC ownership through `--maxnic=1`: OSv takes the first virtio NIC, DPDK the rest | The PCI order decides which NIC is management; only works with virtio; no way to mix OSv traffic and router ports per NIC | Fixed (native) | All NICs belong to OSv; Click opens them by name (`eth1`) and takes over RX/TX through `ifnet` hooks. `--dhcp-iface=eth0` keeps the router ports without an IP |
+| P2 | DPDK 2.1 PMD polls all the time | 100% of a CPU even with no traffic | Fixed (native) | Event-driven: the Click task sleeps when its queue is empty and is woken through an eventfd (one write per empty-to-non-empty transition) |
+| P3 | DPDK's CPU baseline `-march=core2` | DPDK aborts on CPUs without SSSE3 (QEMU's default `qemu64`) | Obsolete (native) | No DPDK |
+| P4 | OSv EAL never enabled PCI bus mastering for the devices DPDK used | Worked only because QEMU's legacy virtio sets it when DRIVER_OK is written; may fail on other hypervisors | Obsolete (native) | OSv's own driver configures the device |
+| P5 | Native port: TX copies each frame into an mbuf (`m_devget`); the capture queue is a mutex-protected ring | One copy per transmitted packet; a lock per packet | Open (native) | Planned: zero-copy TX (`m_extadd` with a destructor that frees the Packet) and a lock-free single-producer ring; to be decided with measurements on native Linux |
+| P6 | Example functions with `Print` in the data path (firewall drop paths, simple_dhcp_server `Print(a)`...`Print(d)`) | A console write per packet: very slow under load | Fixed (native, migrated functions) | `Print` replaced by `Counter` (readable through handlers) |
+
+## 4. click_plugin (REST API) and metrics
+
+| # | Defect | Impact | Status | Solution |
+|---|---|---|---|---|
+| A1 | `read_file` returns `InputData.data()` from a lambda: a pointer into a local `std::string` that is destroyed on return (`osv@20ddef2:modules/httpserver-click_plugin/click_plugin.cc`) | Undefined behaviour: garbage or crash in the reply | Fixed (native) | Returns the `std::string` |
+| A2 | `getNetRX`/`getNetTX` add to uninitialized `rxValue`/`txValue` (`ClickMetrics.cc`) | Undefined behaviour: random Net metrics | Fixed (native) | Rewritten |
+| A3 | Net metrics formula `((bytes / ms) / 100000) * 100` with integer division | Wrong scale (100% at about 8 Mbit/s), mostly 0 | Fixed (native) | `% of LINK_SPEED_BPS` from bytes delta and elapsed time, in floating point (link speed fixed at 1 Gbit/s, see A12) |
+| A4 | `getCPU` uses `clickTime` uninitialized when the thread is not found | Negative values (seen: -73299, -8407812) | Fixed (native) | Missing thread gives 0; result clamped to 0-100 |
+| A5 | With DPDK, CPU metric measured the main thread while packets ran on DPDK lcores | CPU metric did not reflect packet processing | Fixed (native) | Without DPDK the router runs on Click's main thread, which is the measured one |
+| A6 | Class `ClickMetrics` declares members, but the `.cc` uses global variables with the same names | Confusing; two instances would share state | Fixed (native) | State held in the instance |
+| A7 | ControlSocket client does one `read()` of 511 bytes, does not consume the greeting line `Click::ControlSocket/1.3` and parses replies by splitting strings | Replies get shifted or cut; metrics fail at random | Fixed (native) | New client: reads the greeting, line-based status, `DATA <n>` framing, timeouts |
+| A8 | No locking around `running`, `pid`, `click_app` shared by REST handlers | Races between concurrent requests | Fixed (native) | One mutex around Click's lifecycle state |
+| A9 | `start` sleeps a fixed 1 s and reports success even if Click exits on a bad function | Wrong status; metrics socket may not be ready | Fixed (native) | Waits up to 5 s for the ControlSocket; reports "Error: Click exited, see /click_plugin/log" |
+| A10 | `stop` never joins the application; `ClickMetrics` and `VNFHeader` allocated with `new` on every start, never freed (your commit `02c87b8` notes "memory is not freed yet") | Memory leak at each start/stop | Fixed (native) | `join()` after termination; `unique_ptr` / stack objects |
+| A11 | `write_file` writes any path from the query string, with no authentication | Anyone on the management network can overwrite any file | Open | Default path `/func.click` when none is given; restricting paths or adding authentication is still to be decided (it changes the API) |
+| A12 | Link speed for the Net metrics fixed at 1 Gbit/s | On 10 Gb links the metric saturates early | Open | Constant `ClickMetrics::LINK_SPEED_BPS`; to be made configurable for the 10 Gb tests |
+| A13 | `log` deletes the log file when Click is not running | The reason why Click stopped or failed is lost | Fixed (native) | The last log stays readable after Click stops |
+
+## 5. Example functions (click_confs)
+
+| # | Defect | Impact | Status | Solution |
+|---|---|---|---|---|
+| F1 | Ports by index (`FromDPDKDevice(0)`), tied to the PCI order | Fragile | Fixed (native) | Named OSv interfaces (`FromOSvDevice(eth1)`) |
+| F2 | `shaper.click`: comment says "no more than 200 pkt/s", code is `RatedSplitter(500)` | Misleading | Fixed (native) | Comment corrected |
+| F3 | `static_router.click` and `simple_dhcp_server.click` hard-code the ports' MAC addresses (VirtualBox `08:00:27:...`, `52:54:00:ea:d9:c6`) | Wrong answers when the VM's MACs differ | Open | Documented at the top of each function; reading the MAC from the interface at configuration time is planned |
+| F4 | `firewall.click`: traffic from port 1 is never filtered | By design ("rules only on input 0"), but undocumented | Fixed (native) | Documented in the function |

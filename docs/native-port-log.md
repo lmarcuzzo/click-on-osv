@@ -1,0 +1,128 @@
+# Native OSv port: development log
+
+*Português: [native-port-log.pt-BR.md](native-port-log.pt-BR.md)*
+
+This log records, step by step, how Click on OSv was moved from the 2017 stack (OSv 2017 + DPDK 2.1 + Click 2017) to current upstream versions, with Click talking to the OSv network stack directly instead of through DPDK. It records what was decided and why, what was tried, what failed and how it was fixed. The previous state is documented in [rebuild-2026.md](rebuild-2026.md) (tag `testes-v1`).
+
+## 1. Goal and constraints
+
+- **Goal:** integrate Click with OSv's own network stack and drivers. DPDK was only a workaround in 2017: back then it was not possible to write a Click driver against the OSv stack, so DPDK's poll-mode driver was used instead.
+- **Versions:** OSv `master` (cloudius-systems) and Click `master` (kohler/click). DPDK is dropped.
+- **Contract:** what the system does must keep working; how it works inside may change completely:
+  - the image boots; the first NIC gets an address by DHCP and carries management;
+  - the other NICs are router ports;
+  - the `click_plugin` REST API (version, running, start, stop, read_file, write_file, vnf_identification, metrics, log) on port 8000;
+  - the web GUI and the console CLI;
+  - Click's ControlSocket on port 8001;
+  - the example functions (`click_confs`) keep doing the same job.
+- **Freedom:** Click is the core and routing is the main goal. The example functions may be rewritten in the Click language (new element names), and the GUI, API and CLI adapt to the router, not the other way round.
+- **Testing:** functional tests only, in QEMU without KVM. This host is Windows 10 22H2 with an AMD CPU, and WSL2 only offers nested virtualization on AMD from Windows 11 (checked: `Hyper-V: Nested features: 0x0`, no `svm` flag). Performance will be measured later on native Linux, possibly with 10 Gb NICs (see section 6).
+
+## 2. Upstream survey (2026-11-29)
+
+| Project | State | Consequence |
+|---|---|---|
+| OSv (cloudius-systems/osv) | active, master updated the same day; last release v0.57.0 (2022) | use `master` |
+| DPDK | 26.11 | its EAL needs sysfs, hugetlbfs, VFIO/UIO and `/proc/self/pagemap`, none of which OSv has; the syuu1228 OSv port only exists for DPDK 2.1 and never went upstream |
+| kohler/click | last commit 2022 (`9197a594b`) | base for the port, as chosen by the user |
+| FastClick | active fork, modern DPDK | not used (user's choice) |
+
+OSv still has `--maxnic`, the httpserver plugin system (`/usr/mgmt/plugins`), the `cli` module and the html5 GUI (osv-gui). It has no DPDK support and no `AF_PACKET` sockets.
+
+## 3. How the OSv network path works (and where Click hooks in)
+
+Read from `drivers/virtio-net.cc` and `bsd/sys/net/if_ethersubr.cc` at OSv `8f018e82`:
+
+- **RX:** each virtio NIC has a polling thread (`net::receiver`, woken by interrupt). It turns vring buffers into an mbuf **without copying** (`packet_to_mbuf`), tries the net-channel fast path (TCP sockets only), then calls `ifp->if_input` (the BSD stack, `ether_input`).
+- **TX:** the stack calls `ifp->if_transmit(ifp, m)`, and the driver queues the frame on the vring.
+- `if_input` and `if_transmit` are function pointers in `struct ifnet` and can be swapped at run time.
+- The FreeBSD `ng_ether_*` hooks are still in the code. The output hook is live; the input hook is under `#if 0`.
+- With the default build (`conf_hide_symbols=0`) the kernel exports `ifunit_ref`, `if_rele`, `m_freem`, `m_devget`, `m_extadd`, `ifnet_byindex`, ... OSv runs the application and the kernel in one address space, so an application can use these directly.
+
+Options considered (and the user's choice):
+
+| | Approach | Chosen |
+|---|---|---|
+| A | Swap `if_input`/`if_transmit` of an interface; frames go to a queue drained by a Click task; zero-copy RX | yes |
+| B | Poll-mode API in virtio-net (`rx_burst`/`tx_burst`, DPDK/netmap style) | later, if measurements call for it |
+| C | Like Click's `bsdmodule`: `ToHost`/`FromHost` so Click can sit in the path of OSv's own traffic | yes |
+
+Click's `bsdmodule` (FreeBSD kernel driver, unmaintained since 2015) has `FromDevice`, `ToDevice`, `ToHost` and `FromHost` built on the same `ifnet`/`ng_ether` hooks. Since the OSv stack comes from FreeBSD, it served as the model.
+
+## 4. Design
+
+### 4.1 `libosvnet` (OSv side, `osv/modules/click/`)
+
+A small C API (`include/osvnet.h`) built against the kernel headers. Click includes only this header, never BSD kernel headers, which would clash with libc headers such as `<sys/*.h>`.
+
+- `osvnet_open("eth1")`: takes a reference on the ifnet (`ifunit_ref`) and installs the two hooks. While nothing is captured, the hooks pass traffic through untouched.
+- Two capture queues per interface:
+  - `OSVNET_DEVICE_RX`: frames from the wire, taken from `if_input`;
+  - `OSVNET_HOST_TX`: frames the OSv stack sends, taken from `if_transmit`.
+- `osvnet_burst()` dequeues frames. Single-mbuf frames are handed out **zero-copy** (the pointer goes into the driver's buffer, and the cookie is the mbuf). Chained mbufs are copied into a contiguous buffer.
+- `osvnet_device_tx()` sends to the NIC (original `if_transmit`); `osvnet_host_rx()` hands a frame to the stack (original `if_input`). Both copy, using `m_devget`.
+- Queues are bounded rings protected by a mutex, because the host TX side can have several producer threads. A notify callback runs after each enqueue.
+- `osvnet_on_termination()` wraps `osv::this_application::on_termination_request`, so Click needs no OSv headers for the `stop` request either.
+
+### 4.2 Click elements (`click/elements/osv/`, group `osv`, enabled with `--enable-osv`)
+
+| Element | Does | Ports |
+|---|---|---|
+| `FromOSvDevice(eth1)` | takes over RX of the NIC; pushes frames | 0 in / 1 push out |
+| `ToOSvDevice(eth1)` | sends to the NIC | 1 agnostic in |
+| `ToOSvHost(eth0)` | hands frames to the OSv stack | 1 agnostic in |
+| `FromOSvHost(eth0)` | takes the frames the OSv stack sends | 0 in / 1 push out |
+
+- Handlers: `count`, `bytes`, `errors`, `dropped`, `mac`, `mtu`, `ifindex`, `reset_counts`.
+- The capture elements set the MAC header and the packet type annotations, like Click's `FromDevice`.
+- **Threading:** the driver thread calls `notify()`, which calls `Task::reschedule()`. When called from a non-Click thread, Click puts the task on the thread's pending list under a spinlock and calls `RouterThread::wake()` (checked in `lib/task.cc`, `Task::add_pending`), so this is safe. The task keeps rescheduling itself while frames are waiting.
+- **Zero-copy RX:** `Packet::make(data, len, destructor, cookie)`; the destructor calls `osvnet_frame_free(cookie)`, which frees the mbuf and gives the buffer back to the driver.
+- **TX copies** for now, which is simpler and safe across threads. Zero-copy TX (`m_extadd` with a destructor that kills the Packet) is a later optimization.
+
+### 4.3 NIC ownership
+
+OSv now attaches all NICs (no `--maxnic`). The first NIC (`eth0`) is management; the other NICs are router ports: `eth1`, `eth2`, ..., up and without an IP address. They are visible in the REST network API, as agreed.
+
+OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER frames out of the router ports. A new boot option `--dhcp-iface=eth0` (comma separated, may repeat) limits DHCP to the listed interfaces (`loader.cc`, `core/dhcp.cc`, `include/osv/dhcp.hh`).
+
+### 4.4 Build integration
+
+- The OSv module `click` (`modules/click/Makefile`) builds `libosvnet.so` and then Click itself, out of tree, from `CLICK_SRC` (default: `../click`, the click-on-osv submodule layout):
+  - `configure --enable-userlevel --enable-user-multithread --enable-osv --enable-local --enable-wifi`;
+  - `make elemlist`, then `make -C userlevel click LDFLAGS="-shared -L... -Wl,--no-as-needed -losvnet"`.
+- `-shared` is passed to `make` only, not to `configure`, because configure's run-time tests must produce real executables.
+- In Click:
+  - `configure.in` gains the element group `osv` (`ELEMENTS_ARG_ENABLE(osv, ...)`), which needs `OSV_SDK`, defines `HAVE_OSV`, adds `-I$OSV_SDK/modules/click/include` and the `osv` provision;
+  - `userlevel/click.cc` registers `osvnet_on_termination()` so that the `click_plugin` stop request ends the router (OSv applications get no signals).
+
+## 5. Steps and results
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Build environment: Ubuntu 24.04 chroot (gcc 13, QEMU 8.2) in a user namespace, same method as for the 2017 build | ok |
+| 2 | OSv master, untouched, `image=httpserver-html5-gui,cli` | builds; boots in TCG. Two composition problems seen: httpserver started twice ("Address in use") and the REST API answered 404 (API plugins not in the image). To be fixed when the image is assembled |
+| 3 | Click `osv-native` branch = kohler master + DHCP elements (cherry-pick of `55a9f63`) + `--enable-osv` + termination hook | done |
+| 4 | `--dhcp-iface` in OSv | done; only `eth0` runs DHCP |
+| 5 | `libosvnet` + module Makefile | done |
+| 6 | Elements FromOSvDevice / ToOSvDevice / ToOSvHost / FromOSvHost | done |
+| 7 | First boot test, eth1 to eth2 forwarding (`tests/confs/t_native_fwd.click`) | forwarding works, then crash (see 5.1) |
+| 8 | Wake-up through eventfd | stable: 3946/3946 frames forwarded by Click in 40 s, idle when traffic stops |
+
+### 5.1 Problems found and fixes
+
+- **`$(call quiet, ...)` split the link flags.** GNU make splits `$(call ...)` arguments on commas, and `-Wl,--no-as-needed` has one. Fix: keep the flags in a variable (`CLICK_LDFLAGS`).
+- **Stale in-tree build of Click.** The 2017 build had been configured inside the source tree (`config.status`, objects). The new out-of-tree build picked them up through VPATH and failed (`ar: nameinfo.o: No such file`). Fix: `git clean -fdX` (ignored files only) in the Click checkout.
+- **Crash: `Spinlock::release(): assertion "owner == click_current_processor()" failed`.** The first version called `Task::reschedule()` from the driver thread. That raced with `fast_reschedule()`, which is only safe on the task's own thread while it runs. Fix: the canonical Click userlevel pattern for external events, a file descriptor in Click's select loop:
+  - the element owns an `eventfd`, registered with `add_select()`;
+  - when its queue runs empty, the task *arms* an atomic flag and re-checks the queue (so no frame is lost between the check and the arming);
+  - the producer's `notify()` writes the eventfd only if the flag is armed, so at most one write per empty-to-non-empty transition, not one per packet;
+  - `selected()` runs on the router thread and calls `reschedule()`.
+- **stderr not on the console (2017 problem): gone.** With current OSv, Click's error messages (`No such file or directory`, `unrecognized option`) reach the console. Note that Click's `Script` statement `print >stderr` writes to a *file* named `stderr`, not to standard error.
+
+(Continued as the work progresses.)
+
+## 6. Notes for later
+
+- **10 Gb NICs on native Linux:** OSv has drivers for virtio-net, vmxnet3 and ENA only, not for Intel ixgbe/i40e/ice. On a Linux host with a 10G NIC, the OSv VM should get virtio-net backed by vhost-net or vhost-user, bridged or switched to the physical NIC. Passing the NIC itself to OSv (PCI passthrough, SR-IOV) would need a new OSv driver. Because Click hooks in at the `ifnet` level, it works with any OSv driver.
+- **Offloads:** if the host backend gives the guest large GSO/LRO frames (vnet_hdr with guest TSO), the router ports would see frames larger than the MTU. To be checked; the likely fix is to disable guest offloads on router ports.
+- **Click on Linux:** the `osv` element group is off unless `--enable-osv` is given, so Click still builds and runs on Linux as before.

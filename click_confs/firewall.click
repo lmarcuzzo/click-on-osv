@@ -1,42 +1,49 @@
 //VNF_HEADER
-//VNF_VERSION: 1.0
+//VNF_VERSION: 2.0
 //VNF_ID:b69c308a-9bde-459a-b171-fed5621ce46d
 //VNF_PROVIDER:UFSM
 //VNF_NAME:Stateless Firewall
-//VNF_RELEASE_DATE:2017-04-08 21-45-45
-//VNF_RELEASE_VERSION:1.0
-//VNF_RELEASE_LIFESPAN:2017-06-08 21-45
+//VNF_RELEASE_DATE:2026-11-30 00-00-00
+//VNF_RELEASE_VERSION:2.0
+//VNF_RELEASE_LIFESPAN:2027-11-30 00-00
 //VNF_DESCRIPTION: Example stateless firewall
 
-//Simple Stateless firewall
-//Based on ClickOS stateless firewall
-//Firewall rules are applied only to packets from Input 0
+// [en] Simple stateless firewall, based on the ClickOS stateless firewall.
+//      Rules apply only to traffic entering eth1 (towards eth2): ARP and TCP pass,
+//      ICMP and everything else is dropped. Traffic from eth2 to eth1 is not filtered.
+//      Drops are counted (handlers drop_nonip.count, drop_icmp.count, drop_other.count)
+//      instead of printed, so the data path never writes to the console.
+// [pt] Firewall stateless simples, baseado no firewall stateless do ClickOS.
+//      As regras valem so para o trafego que entra na eth1 (rumo a eth2): ARP e TCP
+//      passam, ICMP e o resto sao descartados. O trafego da eth2 para a eth1 nao e filtrado.
+//      Os descartes sao contados (handlers drop_nonip.count, drop_icmp.count,
+//      drop_other.count) em vez de impressos, para o caminho dos dados nunca escrever no console.
 
-in0 :: FromDPDKDevice(0);
-out0 :: ToDPDKDevice(0);
+in0 :: FromOSvDevice(eth1);
+out0 :: ToOSvDevice(eth1);
 
-in1 :: FromDPDKDevice(1);
-out1 :: ToDPDKDevice(1);
+in1 :: FromOSvDevice(eth2);
+out1 :: ToOSvDevice(eth2);
 
 //L2 Classifier
 cw :: Classifier(
-    12/0806, //ARP to cw[0] 
+    12/0806, //ARP to cw[0]
     12/0800, //IP to cw[1]
     -        //Everything else is discarded
 );
 //IP Classifier
 f :: IPClassifier(
-    icmp,       //ICMP Packets to f[0]
-	tcp,       //TCP Packets to f[1]
-	-   //Everything else is discarded
+    icmp,    //ICMP Packets to f[0]
+    tcp,     //TCP Packets to f[1]
+    -        //Everything else is discarded
 );
 
-in0 -> cw; //in0 goes to classifier
-cw[0] -> CheckARPHeader(14) -> out1;    //ARP packets pass-through
-cw[1] -> CheckIPHeader(14) -> f;        //IP packets to IP classifier
-cw[2] -> Print("Drop (Not IP or ARP Packet)") -> Discard; //If packet is neither ARP nor IP it is discarded
+in0 -> cw;                                  //in0 goes to classifier
+cw[0] -> CheckARPHeader(14) -> out1;        //ARP packets pass-through
+cw[1] -> CheckIPHeader(14) -> f;            //IP packets to IP classifier
+cw[2] -> drop_nonip :: Counter -> Discard;  //Neither IP nor ARP: dropped
 
-f[0] -> Print("ICMP Drop") -> Discard();   //ICMP Packets are dropped
-f[1] -> out1;                   //TCP packets pass to output 1
-f[2] -> Discard();
-in1 -> out0;                   //in1 pass-through to out0
+f[0] -> drop_icmp :: Counter -> Discard;    //ICMP packets are dropped
+f[1] -> out1;                               //TCP packets pass to eth2
+f[2] -> drop_other :: Counter -> Discard;
+in1 -> out0;                                //eth2 pass-through to eth1
