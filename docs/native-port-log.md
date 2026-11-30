@@ -107,6 +107,11 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
 | 6 | Elements FromOSvDevice / ToOSvDevice / ToOSvHost / FromOSvHost | done |
 | 7 | First boot test, eth1 to eth2 forwarding (`tests/confs/t_native_fwd.click`) | forwarding works, then crash (see 5.1) |
 | 8 | Wake-up through eventfd | stable: 3946/3946 frames forwarded by Click in 40 s, idle when traffic stops |
+| 9 | `httpserver-click_plugin` ported to the current `httpserver-api` (plugin entry point `httpserver_plugin_register_routes`), ControlSocket client and metrics rewritten (see [legacy-defects.md](legacy-defects.md), section 4) | builds |
+| 10 | Image `image=cli,httpserver-click_plugin`; boot with `--dhcp-iface=eth0 /cli` | REST API of OSv and `/click_plugin/*` answer; GUI 404 until N2 was fixed, then `/dashboard/` 200 |
+| 11 | Example functions migrated to `FromOSvDevice`/`ToOSvDevice` with interface names; `click -q` on each in OSv | all six load |
+| 12 | Interface names instead of MACs (`ARPQuerier(ip, eth1)`) | failed ("SRC: parse error") until the OSv netlink fix N1; then `eth1` resolves to `52:54:00:00:00:10` |
+| 13 | REST end to end (`tests/rest_client.sh`): write function, start, traffic, metrics, VNF id, stop, broken function, log | all pass: 1957/1958 frames forwarded, Net RX/TX 44% with `CLICK_LINK_SPEED_BPS=100000`, broken function reported in `/click_plugin/log` |
 
 ### 5.1 Problems found and fixes
 
@@ -117,7 +122,12 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
   - when its queue runs empty, the task *arms* an atomic flag and re-checks the queue (so no frame is lost between the check and the arming);
   - the producer's `notify()` writes the eventfd only if the flag is armed, so at most one write per empty-to-non-empty transition, not one per packet;
   - `selected()` runs on the router thread and calls `reschedule()`.
-- **stderr not on the console (2017 problem): gone.** With current OSv, Click's error messages (`No such file or directory`, `unrecognized option`) reach the console. Note that Click's `Script` statement `print >stderr` writes to a *file* named `stderr`, not to standard error.
+- **stderr not on the console (2017 problem): explained and gone.** The 2017 fork's `click.cc` always redirected stderr to `click_errors.txt` when built for OSv (`freopen`, commit `f4b869b`); OSv was not the cause. The native port redirects only when `CLICK_LOG_FILE` is set (the click_plugin sets it), so Click run from the command line prints its errors (`No such file or directory`, `unrecognized option`) on the console. Note that Click's `Script` statement `print >stderr` writes to a *file* named `stderr`, not to standard error.
+
+- **Click could not resolve interface names to MAC addresses.** Click's `AddressInfo` reads interfaces with `getifaddrs()` and accepts `AF_PACKET` entries only if `sll_hatype == ARPHRD_ETHER`. musl's `getifaddrs()` builds them from netlink `RTM_NEWLINK`, and OSv's netlink put the BSD type `IFT_ETHER` (6) in `ifi_type`; 6 means `ARPHRD_IEEE802` on Linux. Fix in OSv: translate IFT to ARPHRD (N1 in legacy-defects.md).
+- **`vnf_identification` returned every field as `"provider"`.** Own bug in the new plugin: a chained assignment `a = b = ""` of `json_element`s. Their copy assignment also copies the field name, so all fields were renamed. Fix: assign one by one.
+- **Net metrics read 0** with test traffic (about 50 kbit/s is 0.005% of 1 Gbit/s). Not a bug, but it hid whether the computation was right. The link speed can now be set (`CLICK_LINK_SPEED_BPS`), which also solves A12; with 100 kbit/s the test traffic reads 44%.
+- **Wrong attribution, corrected:** item C2 above was first blamed on OSv in `rebuild-2026.md`; the documents now point to the real cause.
 
 (Continued as the work progresses.)
 

@@ -84,7 +84,7 @@ On VirtualBox, set every adapter to "Paravirtualized Network (virtio-net)" and k
 
 ## Known issues
 
-- **Click's stderr does not reach the OSv console.** Messages from `Print`, the DPDK EAL log and configuration errors are invisible; only stdout shows. Use `Script(print ...)` to debug.
+- **Click's stderr does not reach the OSv console.** *Cause found later:* the fork's `userlevel/click.cc` (commit `f4b869b`) always runs `freopen("click_errors.txt", "w", stderr)` when built for OSv, so the messages go to that file (served by `/click_plugin/log`); it is not an OSv problem. See [legacy-defects.md](legacy-defects.md), item C2.
 - **OSv uses `;` to separate commands on its command line**, so `click -e "a; b"` is split into two programs. Put configurations in `.click` files.
 - **The "CPU Usage" metric is wrong** (it can be negative): it samples the main thread, not the DPDK lcore that runs the packet loop.
 - **`write_file` writes any path given in the query string, without authentication.** Use only on an isolated lab network.

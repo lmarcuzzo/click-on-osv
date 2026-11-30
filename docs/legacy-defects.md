@@ -63,8 +63,11 @@ References such as `osv@20ddef2:path` give the commit and file where the problem
 | A9 | `start` sleeps a fixed 1 s and reports success even if Click exits on a bad function | Wrong status; metrics socket may not be ready | Fixed (native) | Waits up to 5 s for the ControlSocket; reports "Error: Click exited, see /click_plugin/log" |
 | A10 | `stop` never joins the application; `ClickMetrics` and `VNFHeader` allocated with `new` on every start, never freed (your commit `02c87b8` notes "memory is not freed yet") | Memory leak at each start/stop | Fixed (native) | `join()` after termination; `unique_ptr` / stack objects |
 | A11 | `write_file` writes any path from the query string, with no authentication | Anyone on the management network can overwrite any file | Open | Default path `/func.click` when none is given; restricting paths or adding authentication is still to be decided (it changes the API) |
-| A12 | Link speed for the Net metrics fixed at 1 Gbit/s | On 10 Gb links the metric saturates early | Open | Constant `ClickMetrics::LINK_SPEED_BPS`; to be made configurable for the 10 Gb tests |
-| A13 | `log` deletes the log file when Click is not running | The reason why Click stopped or failed is lost | Fixed (native) | The last log stays readable after Click stops |
+| A12 | Link speed for the Net metrics fixed at 1 Gbit/s | On 10 Gb links the metric saturates early | Fixed (native) | Default 1 Gbit/s, overridden by the environment variable `CLICK_LINK_SPEED_BPS` (OSv boot option `--env=CLICK_LINK_SPEED_BPS=10000000000`). Checked with 100 kbit/s: ~48 kbit/s of test traffic reads 44% |
+| A13 | `log` deletes the log file when Click is not running | The reason why Click stopped or failed is lost | Fixed (native) | The last log stays readable after Click stops; for example, starting a function with `FromOSvDevice(eth9)` returns "Error: Click exited, see /click_plugin/log" and the log shows "no such network interface 'eth9'" |
+| A14 | `VNFHeader` allocates 9 `std::regex` objects with `new` and never frees them (no destructor) | Memory leak at each validation | Fixed (native) | Destructor added; copying disabled |
+| A15 | `VNFHeader` keeps only the text between the first and the second `:` of each header line | Values containing `:` are cut | Fixed (native) | The value is everything after the first `:` |
+| A16 | `VNFHeader`: the description must match `[0-9a-zA-Z .,!/\|()]*` | A description with `-`, `:`, accents, etc. makes the whole header invalid, and `vnf_identification` returns empty fields | Open | Documented in the functions' headers; relaxing the expression changes what the API accepts, to be decided |
 
 ## 5. Example functions (click_confs)
 
@@ -72,5 +75,18 @@ References such as `osv@20ddef2:path` give the commit and file where the problem
 |---|---|---|---|---|
 | F1 | Ports by index (`FromDPDKDevice(0)`), tied to the PCI order | Fragile | Fixed (native) | Named OSv interfaces (`FromOSvDevice(eth1)`) |
 | F2 | `shaper.click`: comment says "no more than 200 pkt/s", code is `RatedSplitter(500)` | Misleading | Fixed (native) | Comment corrected |
-| F3 | `static_router.click` and `simple_dhcp_server.click` hard-code the ports' MAC addresses (VirtualBox `08:00:27:...`, `52:54:00:ea:d9:c6`) | Wrong answers when the VM's MACs differ | Open | Documented at the top of each function; reading the MAC from the interface at configuration time is planned |
+| F3 | `static_router.click` and `simple_dhcp_server.click` hard-code the ports' MAC addresses (VirtualBox `08:00:27:...`, `52:54:00:ea:d9:c6`) | Wrong answers when the VM's MACs differ | Fixed (native) | The functions name the interface (`ARPQuerier(192.168.121.1, eth1)`, `LeasePool(eth1, ...)`): Click resolves it to the interface's MAC when the function loads. This needed an OSv fix (N1) |
 | F4 | `firewall.click`: traffic from port 1 is never filtered | By design ("rules only on input 0"), but undocumented | Fixed (native) | Documented in the function |
+| F5 | `simple_dhcp_server.click` passes the subnet `192.168.10.0` as the `MASK` argument of `LeasePool` | Clients receive the netmask 192.168.10.0 | Fixed (native) | `MASK 255.255.255.0` |
+| F6 | `static_router.click` does not decrement the TTL (no `DecIPTTL`) | Routing loops never end; traceroute does not see the router; not RFC 1812 compliant | Fixed (native) | `DecIPTTL` on both output paths; packets whose TTL expires are counted in `ttl_expired.count` and dropped. ICMP Time Exceeded is not generated yet (open) |
+
+## 6. OSv issues found during the port
+
+These are problems in OSv itself, not in your code. They are fixed only in your fork (`lmarcuzzo/osv`, branch `upstream-2026`); nothing was sent to the OSv project.
+
+| # | Defect | Impact | Solution |
+|---|---|---|---|
+| N1 | OSv's netlink (`bsd/sys/compat/linux/linux_netlink.cc`) puts the BSD interface type (`IFT_ETHER` = 6) in `ifinfomsg.ifi_type`, where the Linux ABI expects `ARPHRD_ETHER` = 1. musl's `getifaddrs()` copies it into `sll_hatype` | Linux programs see Ethernet NICs as ARPHRD 6 (IEEE 802); Click could not resolve `eth1` to a MAC address | Translate IFT to ARPHRD (`IFT_ETHER`/`IFT_L2VLAN` to `ARPHRD_ETHER`, `IFT_LOOP` to `ARPHRD_LOOPBACK`) |
+| N2 | The `httpserver` module starts the server without `--config-file`, so it reads `/tmp/httpserver.conf`, which does not exist, while the GUI module installs `/etc/httpserver.conf` | GUI (`/dashboard`, `/api-gui`) answers 404 | `--config-file=/etc/httpserver.conf` in `modules/httpserver/module.py` |
+| N3 | DHCP runs on every interface | OSv's own DHCPDISCOVER frames would go out of the router ports | New boot option `--dhcp-iface=eth0` |
+| N4 | At boot, httpserver prints "Failed adding path by nickname, no path found for nickname" (empty name) | Harmless warning, also on an unmodified OSv | Open, not investigated |

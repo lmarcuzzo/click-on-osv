@@ -99,4 +99,4 @@ The image is written to `images/click-on-osv.img`.
 Notes:
 - The CPU must support SSSE3 (`-cpu host` with KVM, or `-cpu core2duo` without KVM).
 - OSv uses `;` to separate commands on its command line; use `.click` files instead of `click -e`.
-- Click's stderr (`Print`, EAL logs) does not reach the OSv console; use `Script(print ...)` to debug.
+- Click's stderr (`Print`, EAL logs) does not reach the OSv console: Click redirects it to `click_errors.txt` (read it with `/click_plugin/log`); use `Script(print ...)` to debug. See `docs/legacy-defects.md`, item C2.

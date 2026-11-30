@@ -104,4 +104,4 @@ A imagem é gerada em `images/click-on-osv.img`.
 Observações:
 - A CPU precisa ter SSSE3 (`-cpu host` com KVM, ou `-cpu core2duo` no QEMU sem KVM).
 - O cmdline do OSv usa `;` como separador de comandos; use arquivos `.click` em vez de `click -e`.
-- As mensagens de stderr do Click (`Print`, logs do EAL) não aparecem no console do OSv; use `Script(print ...)` para depurar.
+- As mensagens de stderr do Click (`Print`, logs do EAL) não aparecem no console do OSv: o Click as redireciona para `click_errors.txt` (leia com `/click_plugin/log`); use `Script(print ...)` para depurar. Veja `docs/legacy-defects.pt-BR.md`, item C2.
