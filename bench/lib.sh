@@ -110,7 +110,7 @@ dssh() { local j=$1; shift; ssh -q -i "$SSH_KEY" -p $(dut_ssh $j) -o StrictHostK
 
 dut_img() {
     case $1 in
-        native)   echo "${IMG_NATIVE:-$BENCH/../images/click-on-osv.img}";;
+        native|native-poll) echo "${IMG_NATIVE:-$BENCH/../images/click-on-osv.img}";;
         dpdk2017) echo "${IMG_DPDK2017:?set IMG_DPDK2017 to the 2017 image}";;
         linux)    echo "${IMG_LINUX:-$BENCH/linux-dut/ubuntu-click.qcow2}";;
     esac
@@ -199,6 +199,8 @@ func_for() {
     local type=$1 f=$BENCH/funcs/$2.click j=$3
     case $type in
         native) cat "$f";;
+        native-poll)  # same image, receive polling window on every FromOSvDevice
+            sed "s/FromOSvDevice(\(eth[0-9]\))/FromOSvDevice(\1, POLL ${POLL_US:-20})/g" "$f";;
         linux)  # FromDevice/ToDevice (AF_PACKET); ToDevice pulls, so a Queue in front.
             sed -e 's/FromOSvDevice(\(eth[0-9]\))/FromDevice(\1, PROMISC true)/g' \
                 -e 's/ToOSvDevice(\(eth[0-9]\))/Queue(1024) -> ToDevice(\1)/g' "$f";;

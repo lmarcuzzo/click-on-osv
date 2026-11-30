@@ -3,7 +3,7 @@
 # [pt] Bateria de desempenho do click-on-osv (metodologia: docs/benchmark.pt-BR.md).
 #
 # Usage/Uso (as root on a Linux host with KVM):
-#   sudo IMG_DPDK2017=/path/2017.img bench/run.sh [-p quick|paper] [-d "native dpdk2017 linux"] [-t "t1 t2 t3 t4 t5 t6 t7"]
+#   sudo IMG_DPDK2017=/path/2017.img bench/run.sh [-p quick|paper] [-d "native native-poll dpdk2017 linux"] [-t "t1 t2 t3 t4 t5 t6 t7"]
 #
 #   t1 throughput x frame size (max rate and RFC 2544 zero loss)   t2 RTT x frame size
 #   t3 boot time and memory x number of VMs   t4 smallest memory that works
@@ -13,7 +13,7 @@
 # image), IMG_LINUX (default bench/linux-dut/ubuntu-click.qcow2, made by
 # bench/linux-dut/build.sh).  Results: bench/results/<date>/ (CSV, plots, summary.md).
 set -u
-PROFILE=quick; DUTS="native dpdk2017 linux"; TESTS="t1 t2 t3 t4 t5 t6 t7"
+PROFILE=quick; DUTS="native native-poll dpdk2017 linux"; TESTS="t1 t2 t3 t4 t5 t6 t7"
 while getopts p:d:t: o; do
     case $o in p) PROFILE=$OPTARG;; d) DUTS=$OPTARG;; t) TESTS=$OPTARG;; *) exit 2;; esac
 done

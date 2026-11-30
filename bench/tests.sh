@@ -73,7 +73,7 @@ t2() {
 #  t4_mem.csv: per batch, PSS of all QEMU processes and drop of MemAvailable.
 t3() {
     local type=$1 n rep j mem m0 m1 t0 pss
-    case $type in native) mem=$BOOT_MEM_NATIVE;; dpdk2017) mem=$BOOT_MEM_DPDK2017;; linux) mem=$BOOT_MEM_LINUX;; esac
+    case $type in native|native-poll) mem=$BOOT_MEM_NATIVE;; dpdk2017) mem=$BOOT_MEM_DPDK2017;; linux) mem=$BOOT_MEM_LINUX;; esac
     for n in $BOOT_NS; do
         for rep in $(seq $BOOT_REPS); do
             dut_stop_all; sync; sleep 2

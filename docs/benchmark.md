@@ -7,6 +7,7 @@ The kit in [`bench/`](../bench) compares three ways of running the same Click fu
 | DUT | What it is | Click elements |
 |---|---|---|
 | `native` | this branch: OSv 2026 + Click master, Click attached to OSv's own network stack (no DPDK) | `FromOSvDevice` / `ToOSvDevice` |
+| `native-poll` | the same image, with `FromOSvDevice(ethN, POLL 20)`: adaptive receive polling (20 µs window) | `FromOSvDevice` / `ToOSvDevice` |
 | `dpdk2017` | the 2017 image (OSv + DPDK 2.1, virtio PMD), the platform of the IM 2017 paper | `FromDPDKDevice` / `ToDPDKDevice` |
 | `linux` | Ubuntu Server 24.04 VM with Click userlevel built from the same Click commit as `native` | `FromDevice` / `ToDevice` (AF_PACKET) |
 
@@ -105,5 +106,7 @@ The first native version does not outperform the 2017 DPDK image: in the prelimi
 With these changes, in preliminary runs (64 B, one repetition) both the native and the 2017 image forward about 720 kpps, the limit of the single-threaded generator, the native one without loss; TCP through the native DUT went from 1.4 to about 6.2 Gbit/s. With two pktgen threads (`GEN_CPU_LIST`) the generator offers about 1.4 Mpps; both images then forward about 800 kpps, and the vhost thread of the output NIC is at about 100% in both cases: the ceiling is the host's output path, not the DUTs. Above it the DUTs can only be compared by CPU at fixed rates (t7). At 500 kpps both forward without loss; OSv's idle loop spins before halting, so under load the native vCPU looks busy like DPDK's poller, but it halts when there is no traffic.
 
 - zero-copy transmit: a frame received by `FromOSvDevice` and sent by `ToOSvDevice` without Click replacing or sharing its buffer goes back to the driver as the same mbuf, instead of being copied into a new one. At 500 kpps the guest's non-idle CPU (samples outside OSv's idle loop) went from 62% to 56%; TCP about 6.4 Gbit/s.
+
+- adaptive receive polling (`FromOSvDevice(ethN, POLL <µs>)`, DUT `native-poll`): after the receive ring empties, the driver keeps checking it for the window before it re-enables interrupts. VM exits per forwarded frame: 1.88 → 0.51 at 100 kpps, 0.33 → 0.17 at 500 kpps (20 µs window; 50 and 200 µs were no better); idle CPU unchanged (8%); RTT p50 equal or lower; TCP slightly higher. Under overload (above the host's ceiling) it forwards 8–13% less, since the polling thread competes with Click for the single vCPU.
 
 Tried and dropped: notifying the host once per Click burst instead of once per frame (deferred kicks in OSv's virtio xmitter). It cut kicks by 20% (0.14 to 0.11 per frame at 500 kpps) but changed the output vhost CPU by about 3% and the rate not at all, so it was reverted; the native image's remaining host cost comes from interrupts (DPDK polls with interrupts off): 0.31 VM exits per frame against 0.06.

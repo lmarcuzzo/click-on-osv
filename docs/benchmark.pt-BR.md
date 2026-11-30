@@ -7,6 +7,7 @@ O kit em [`bench/`](../bench) compara três jeitos de rodar as mesmas funções 
 | DUT | O que é | Elementos do Click |
 |---|---|---|
 | `native` | este branch: OSv 2026 + Click master, Click ligado à pilha de rede do próprio OSv (sem DPDK) | `FromOSvDevice` / `ToOSvDevice` |
+| `native-poll` | a mesma imagem, com `FromOSvDevice(ethN, POLL 20)`: polling adaptativo na recepção (janela de 20 µs) | `FromOSvDevice` / `ToOSvDevice` |
 | `dpdk2017` | a imagem de 2017 (OSv + DPDK 2.1, PMD virtio), a plataforma do artigo do IM 2017 | `FromDPDKDevice` / `ToDPDKDevice` |
 | `linux` | VM Ubuntu Server 24.04 com o Click userlevel compilado do mesmo commit do Click do `native` | `FromDevice` / `ToDevice` (AF_PACKET) |
 
@@ -105,5 +106,7 @@ A primeira versão nativa não supera a imagem DPDK de 2017: nas execuções pre
 Com essas mudanças, nas execuções preliminares (64 B, uma repetição) tanto o native quanto a imagem de 2017 encaminham cerca de 720 kpps, o limite do gerador de uma thread, o native sem perda; o TCP pelo DUT native passou de 1,4 para cerca de 6,2 Gbit/s. Com duas threads do pktgen (`GEN_CPU_LIST`), o gerador oferece cerca de 1,4 Mpps; as duas imagens então encaminham cerca de 800 kpps, e a thread vhost da NIC de saída fica em cerca de 100% nos dois casos: o teto é o caminho de saída do host, não os DUTs. Acima dele, os DUTs só podem ser comparados pela CPU a taxas fixas (t7). A 500 kpps os dois encaminham sem perda; o laço ocioso do OSv gira antes de parar, então sob carga a vCPU do native parece ocupada como o polling do DPDK, mas ela para quando não há tráfego.
 
 - envio zero-copy: um quadro recebido pelo `FromOSvDevice` e enviado pelo `ToOSvDevice` sem que o Click troque ou compartilhe seu buffer volta ao driver como o mesmo mbuf, em vez de ser copiado para um novo. A 500 kpps a CPU do convidado fora do laço ocioso (amostras fora do laço ocioso do OSv) caiu de 62% para 56%; TCP cerca de 6,4 Gbit/s.
+
+- polling adaptativo na recepção (`FromOSvDevice(ethN, POLL <µs>)`, DUT `native-poll`): depois que o anel de recepção esvazia, o driver continua consultando-o pela janela antes de religar as interrupções. Saídas de VM por quadro encaminhado: 1,88 → 0,51 a 100 kpps, 0,33 → 0,17 a 500 kpps (janela de 20 µs; 50 e 200 µs não foram melhores); CPU ociosa igual (8%); p50 do RTT igual ou menor; TCP um pouco maior. Sob sobrecarga (acima do teto do host) encaminha 8–13% menos, porque a thread de polling disputa a única vCPU com o Click.
 
 Testado e descartado: avisar o host uma vez por rajada do Click em vez de uma vez por quadro (kicks adiados no xmitter do virtio do OSv). Cortou 20% dos kicks (de 0,14 para 0,11 por quadro a 500 kpps), mas mudou a CPU do vhost de saída em cerca de 3% e a taxa em nada, então foi revertido; o custo restante da imagem nativa no host vem das interrupções (o DPDK faz polling com as interrupções desligadas): 0,31 saídas de VM por quadro contra 0,06.
