@@ -12,8 +12,8 @@
 B=http://127.0.0.1:${REST_PORT:-18000}/click_plugin
 D=$(dirname "$0")
 for i in $(seq 90); do curl -s -m 2 $B/version >/dev/null && break; sleep 1; done
-echo "version: $(curl -s $B/version)"
-echo "running: $(curl -s $B/running)"
+echo "version: $(curl -s -m 30 $B/version)"
+echo "running: $(curl -s -m 30 $B/running)"
 CONF='//VNF_HEADER
 //VNF_VERSION: 1.0
 //VNF_ID:6adb06e8-2cfb-491a-bebd-f5cb87830b28
@@ -25,20 +25,20 @@ CONF='//VNF_HEADER
 //VNF_DESCRIPTION: Forward eth1 to eth2
 FromOSvDevice(eth1) -> c0 :: Counter -> ToOSvDevice(eth2);
 FromOSvDevice(eth2) -> Discard;'
-echo "write: $(curl -s -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode "content=$CONF")"
-echo "read: $(curl -s $B/read_file | tail -c 80)"
+echo "write: $(curl -s -m 30 -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode "content=$CONF")"
+echo "read: $(curl -s -m 30 $B/read_file | tail -c 80)"
 echo "start: $(curl -s -m 30 -X POST $B/start)"
-echo "running: $(curl -s $B/running)"
-echo "vnf: $(curl -s $B/vnf_identification)"
-curl -s $B/metrics >/dev/null
+echo "running: $(curl -s -m 30 $B/running)"
+echo "vnf: $(curl -s -m 30 $B/vnf_identification)"
+curl -s -m 30 $B/metrics >/dev/null
 python3 $D/traffic.py 20 1
-echo "metrics: $(curl -s $B/metrics)"
+echo "metrics: $(curl -s -m 30 $B/metrics)"
 # Two requests within 400 ms share one sample (same time_ms).
-t1=$(curl -s $B/metrics | grep -o '"time_ms": [0-9]*'); t2=$(curl -s $B/metrics | grep -o '"time_ms": [0-9]*')
+t1=$(curl -s -m 30 $B/metrics | grep -o '"time_ms": [0-9]*'); t2=$(curl -s -m 30 $B/metrics | grep -o '"time_ms": [0-9]*')
 [ "$t1" = "$t2" ] && echo "metrics cache: shared sample ok" || echo "metrics cache: FAIL ($t1 / $t2)"
 echo "stop: $(curl -s -m 30 -X POST $B/stop)"
-echo "running: $(curl -s $B/running)"
-echo "write bad: $(curl -s -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode 'content=FromOSvDevice(eth9) -> Discard;')"
+echo "running: $(curl -s -m 30 $B/running)"
+echo "write bad: $(curl -s -m 30 -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode 'content=FromOSvDevice(eth9) -> Discard;')"
 echo "start bad: $(curl -s -m 30 -X POST $B/start)"
-echo "log: $(curl -s $B/log)"
-echo "running: $(curl -s $B/running)"
+echo "log: $(curl -s -m 30 $B/log)"
+echo "running: $(curl -s -m 30 $B/running)"
