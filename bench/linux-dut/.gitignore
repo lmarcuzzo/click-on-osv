@@ -1,0 +1,8 @@
+base.img
+ubuntu-click.qcow2
+id_ed25519
+id_ed25519.pub
+user-data
+meta-data
+build-console.log
+seed.img

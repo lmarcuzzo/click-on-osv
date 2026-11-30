@@ -3,3 +3,4 @@
 /images/click-on-osv.img
 /images/*.vdi
 /images/*.vmdk
+__pycache__/
