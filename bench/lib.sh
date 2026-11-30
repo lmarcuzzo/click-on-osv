@@ -116,17 +116,22 @@ dut_img() {
 
 # dut_cpu J: host core of DUT J, word J of DUT_CPU_LIST (wraps around).
 dut_cpu() { local l=(${DUT_CPU_LIST:-1}); echo ${l[$(( ($1 - 1) % ${#l[@]} ))]}; }
-# dut_vhost_cpu J: host core of DUT J's vhost threads, word J of VHOST_CPU_LIST.
-dut_vhost_cpu() { local l=(${VHOST_CPU_LIST:-$(dut_cpu $1)}); echo ${l[$(( ($1 - 1) % ${#l[@]} ))]}; }
+# dut_vhost_cpu J N: host core of the vhost thread of DUT J's data NIC N (1|2):
+# word 2J-2+N of VHOST_CPU_LIST (wraps around; with more DUTs than pairs of
+# cores, vhost threads share cores).
+dut_vhost_cpu() { local l=(${VHOST_CPU_LIST:-$(dut_cpu $1)}); echo ${l[$(( (2 * ($1 - 1) + $2 - 1) % ${#l[@]} ))]}; }
 
 # dut_pin_vhost J: moves DUT J's vhost threads (threads "vhost-<pid>" of the
-# QEMU process; they exist once the guest has started its NICs) to their own
-# core.  They inherit the vCPU's core from taskset otherwise, and the vCPU
-# then waits for the very thread that moves its packets (half the rate).
+# QEMU process, one per tap NIC, created in NIC order once the guest starts
+# its NICs) to their own cores.  They inherit the vCPU's core from taskset
+# otherwise: the vCPU then waits for the threads that move its packets, and
+# the two NICs' threads wait for each other.
 dut_pin_vhost() {
-    local j=$1 t c=$(dut_vhost_cpu $1)
+    local j=$1 t n=0
     for t in /proc/$(dut_pid $j)/task/*; do
-        case $(cat $t/comm 2>/dev/null) in vhost-*) taskset -pc $c ${t##*/} >/dev/null;; esac
+        case $(cat $t/comm 2>/dev/null) in
+            vhost-*) n=$((n + 1)); taskset -pc $(dut_vhost_cpu $j $n) ${t##*/} >/dev/null;;
+        esac
     done
 }
 
