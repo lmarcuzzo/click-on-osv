@@ -1,0 +1,5 @@
+# build outputs (see build-rootless.sh)
+/binary/
+/images/click-on-osv.img
+/images/*.vdi
+/images/*.vmdk

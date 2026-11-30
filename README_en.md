@@ -1,102 +1,62 @@
 # Click on OSv
 
-This project aims to execute the [Click Modular Router](https://github.com/kohler/click) on [OSv](https://github.com/cloudius-systems/osv) Unikernell. The Click module is compiled as an user level application with [Intel DPDK](https://github.com/syuu1228/dpdk) modified version support running on OSv.
+This project runs the [Click Modular Router](https://github.com/kohler/click) on the [OSv](https://github.com/cloudius-systems/osv) unikernel. Click is a userlevel application connected directly to OSv's network stack. OSv's own drivers (virtio-net and the others it supports) carry the packets, so DPDK is no longer used.
 
-## Limitations
-Compilation has been tested on Debian 8. On environments with Glib > 2.19 an error while linking Click and the DPDK library can occur. This can be tested with ```ldd -d click``` on the Click binary. It should show a libintel_dpdk.so library on the dependencies. GCC has to be at least version 4.8. GCC 5.x and 6.x seems to have some issues compiling DPDK.
+> **2017 version (DPDK 2.1 + virtio PMD):** branch [`master`](https://github.com/lmarcuzzo/click-on-osv/tree/master), and branch/tag [`testes`](https://github.com/lmarcuzzo/click-on-osv/tree/testes) / `testes-v1` to rebuild it on a current machine ([docs/rebuild-2026.md](docs/rebuild-2026.md)). The repository [osv-dpdk](https://github.com/lmarcuzzo/osv-dpdk) is used only by that version.
+
+Português: [README.md](README.md)
+
+## How it works
+
+- **eth0** is the management interface. It gets an IP by DHCP and serves the REST API, the web GUI (port 8000) and Click's ControlSocket (port 8001). The image boots with `--dhcp-iface=eth0`.
+- **eth1, eth2, ...** are router ports, with no IP. A function opens them by name:
+  - `FromOSvDevice(eth1)` takes over the port's input;
+  - `ToOSvDevice(eth2)` transmits on it;
+  - `ToOSvHost` / `FromOSvHost` exchange packets with OSv's own stack.
+- Click sleeps when there is no traffic: no polling and no CPU in use.
+
+The design, each step of the port and the problems found are in [docs/native-port-log.md](docs/native-port-log.md). Defects of the 2017 version and what was done about each are in [docs/legacy-defects.md](docs/legacy-defects.md).
 
 ## Use
 
-A precompiled version is avaible for download as a "qcow2" disk or an "ova" appliance for VirtualBox. These images and how to install and use them are located in [images](./images).
+The image (`images/click-on-osv.img`, qcow2) and how to install and use it (KVM/libvirt, VirtualBox, web GUI, CLI, REST API) are described in [images](./images/README_en.md). Example functions are in [click_confs](click_confs) and inside the image in `/click_confs`.
 
-## Compiling
+## Building
 
-"build.sh" script is used to compile DPDK, Click and OSv and provides in **binary** folder the DPDK library (*libintel_dpdk.so*) and Click binary (*click*), as well images in (*images*). Example VNFs can be found in [click_confs](click_confs) folder.
+Repositories, as submodules:
 
+| Path | Repository | Branch |
+|---|---|---|
+| `click` | [lmarcuzzo/click](https://github.com/lmarcuzzo/click) | `osv-native` (kohler/click master + OSv elements + DHCP elements) |
+| `osv` | [lmarcuzzo/osv](https://github.com/lmarcuzzo/osv) | `upstream-2026` (cloudius-systems/osv master + `click` and `httpserver-click_plugin` modules) |
+| `osv/modules/httpserver-html5-gui/osv-gui` | [lmarcuzzo/osv-gui](https://github.com/lmarcuzzo/osv-gui) | `osv-native` (web GUI with the Click tab) |
 
-Before compiling, download the submodules. From the root folder, run:
-You should also install any dependence needed by osv before compiling. This can be done
-running scritps/setup.py inside the osv folder.
-
+**Without root (recommended).** This builds inside an Ubuntu 24.04 chroot through user namespaces, with no sudo or docker. It was tested on WSL2 Ubuntu 24.04.
 ```
-git submodule update --init --recursive
-```
-
-### DPDK
-
-For DPDK's compiling process:
-
-Environment variables definition at root folder ->
-```
-#DPDK's Folder
-export RTE_SDK=`readlink -f osv-dpdk`
-#DPDK's Target
-export RTE_TARGET=x86_64-native-osvapp-gcc
-#OSv's Folder
-export OSV_SDK=`readlink -f osv`
-```
-
-After setting environment variables and initializing submodules ->
-```
-cd osv-dpdk
-#Checkout OSv branch
-git checkout osv-head
-#Compile
-make install T=$RTE_TARGET OSV_SDK=$OSV_SDK
-```
-
-A folder with the target name will be generated with the necessary library. Copy this library to [binary](./binary) ->
-```
-cp -fa x86_64-native-osvapp-gcc/lib/libintel_dpdk.so ../binary
-```
-
-### Click
-
-With DPDK's and OSv's environment variables already defined, initialized submodules and compiled DPDK library ->
-```
-cd click
-#If there is an old build, clean it
-make clean
-#Configure click to compile with DPDK, OSv and fPIC (for shared libraries) support
-./configure --enable-dpdk --enable-osv --enable-user-multithread --disable-linuxmodule CXXFLAGS="-fPIC -std=gnu++11" CFLAGS="-fPIC" LDFLAGS="-fPIC -std=gnu++11" CPPFLAGS="-fPIC -std=gnu++11"
-#Compile userlevel application
-cd userlevel
-make
-#Copy the generated binary to [binary](./binary) folder
-cp -fa click ../../binary
-```
-
-### OSv
-
-With DPDK and OSv compiled ->
-```
-#Copy binaries to OSv's modules folder
-cp binary/* osv/modules/click
-#Execute OSv's dependencies setup script
-cd osv
-./scripts/setup.py
-#Compile OSv with Click and Web Interface modules
-./scripts/build modules=click,httpserver-click_plugin
-```
-
-Finally, a "qcow2" image will be generated at build/last/usr.img.
-Execute "scripts/gen-vbox-ova.sh" to generate an "ova".
-
-## Rootless build on a modern distro (2026)
-
-Details, what was fixed and known issues: [docs/rebuild-2026.md](docs/rebuild-2026.md) (Português: [docs/rebuild-2026.pt-BR.md](docs/rebuild-2026.pt-BR.md)).
-
-`build-rootless.sh` builds everything inside an Ubuntu 14.04 chroot (gcc 4.8) using user namespaces, with no sudo or docker (tested on WSL2 Ubuntu 24.04):
-```
+git clone --recursive -b osv-native https://github.com/lmarcuzzo/click-on-osv
+cd click-on-osv
 ./build-rootless.sh
 ```
-The image is written to `images/click-on-osv.img`.
+
+**On a host that already has OSv's dependencies** (install them once as root with `osv/scripts/setup.py`):
+```
+./build.sh
+```
+
+Both write `images/click-on-osv.img`.
+
+- To add your own functions to `/click_confs`: `CLICK_CONFS_DIRS="tests/confs" ./build-rootless.sh`.
+- Click is compiled by OSv's `click` module (`osv/modules/click`), out of tree, with `--enable-osv --enable-local --enable-wifi --enable-user-multithread --disable-dpdk`.
 
 ## Tests
 
-`tests/run-qemu.sh` boots the image with 3 virtio NICs. OSv keeps the first one (`--maxnic=1`) for the REST API; the others are left to DPDK's virtio PMD (ports 0 and 1). With the VM running, `tests/rest_client.sh` uploads a forwarding function, starts Click, injects traffic on port 0 (`tests/traffic.py`) and checks it comes out on port 1.
+`tests/run-all.sh [image]` runs the functional tests:
+- `tests/rest_client.sh`: REST API end to end. It uploads a function, starts Click, sends traffic into eth1 (`tests/traffic.py`) and checks that it comes out of eth2. It then checks the metrics, the VNF identification, stopping Click, and that a broken function shows up in the log.
+- `tests/gui_flow.py`: the Click tab of the web GUI in headless Chromium (Playwright). It loads an example, updates the function and stops it.
+- `tests/cli_click.sh`: the `click` command on the OSv console.
 
-Notes:
-- The CPU must support SSSE3 (`-cpu host` with KVM, or `-cpu core2duo` without KVM).
-- OSv uses `;` to separate commands on its command line; use `.click` files instead of `click -e`.
-- Click's stderr (`Print`, EAL logs) does not reach the OSv console: Click redirects it to `click_errors.txt` (read it with `/click_plugin/log`); use `Script(print ...)` to debug. See `docs/legacy-defects.md`, item C2.
+`tests/run-qemu.sh` boots the image with 3 virtio NICs:
+- eth0: management, on 127.0.0.1:18000;
+- eth1 and eth2: UDP sockets 5000/5001 and 5002/5003.
+
+It uses KVM if available, otherwise QEMU TCG (slow, but enough for functional tests).

@@ -1,59 +1,97 @@
 # Installation
-Inside this folder, there is a qcow2 image, which can be used to install on KVM servers (using virt-install) and a OVA appliance for use in VirtualBox.
 
-## KVM Installation
+`./build-rootless.sh` (or `./build.sh`) writes the image to this folder as `click-on-osv.img`, a qcow2 disk. Use it as is on KVM/QEMU, or convert it for VirtualBox.
 
-This command installs a VM on KVM servers named click-on-osv, with 512Mb of ram, 1 vcpu and 2 virtio nics connected on the default network (usually virbr0). One interface is to be used by the management interface of OSv, while the others are used by the network function.
+The VM needs at least two NICs:
 
-You can change this configuration later using [virsh edit] (https://access.redhat.com/documentation/en-US/Red_Hat_Enterprise_Linux/6/html/Virtualization_Administration_Guide/sect-Managing_guest_virtual_machines_with_virsh-Editing_a_guest_virtual_machines_configuration_file.html). If you change or add any NICs, please make sure those are of **virtio** type.
+| NIC | Role |
+|---|---|
+| 1st (eth0) | Management: DHCP, web GUI and REST API on port 8000, Click ControlSocket on port 8001 |
+| 2nd, 3rd, ... (eth1, eth2, ...) | Router ports: no IP, used by the Click function (`FromOSvDevice(eth1)`, `ToOSvDevice(eth2)`) |
 
-The **--disk path=** parameter should point to image location on your server.
+Click opens the router ports in promiscuous mode. The examples in `/click_confs` use eth1 and eth2.
 
->sudo virt-install --import --noreboot --name=click-on-osv --ram=512 --vcpus=1 --disk path=/home/leonardo/click-on-osv.qemu,bus=virtio --os-variant=none --accelerate --network=network:default,model=virtio --network=network:default,model=virtio --serial pty --cpu host --rng=/dev/random
+## KVM installation
 
-## VirtualBox Installation
->When using VirtualBox 5.x, there is a problem when you use more than 1 NIC, so we recommend VirtualBox 4.x, which has been tested.
+This command installs a VM named click-on-osv with 512 MB of RAM, 1 vCPU and 3 virtio NICs: one for management on the default network, usually virbr0, and two router ports. Change the networks of the router ports to where the traffic is. Point **--disk path=** to the image on your server. You can change the configuration later with `virsh edit`.
 
-For the image Installation on VirtualBox, you need first to add a host-only adapter (if it not exists already). Then, import the .ova file and enter in the VM network configuration. Adapter 1 will be used for management and should be connected to the host-only adapter. Adapters 2 to 4 can be used for the VNF, so they can be set to bridges. All adapters should have promiscuous mode enabled and type **virtio**.
+>sudo virt-install --import --noreboot --name=click-on-osv --ram=512 --vcpus=1 --disk path=/var/lib/libvirt/images/click-on-osv.img,format=qcow2,bus=virtio --os-variant=none --network=network:default,model=virtio --network=network:default,model=virtio --network=network:default,model=virtio --serial pty --cpu host --rng=/dev/random
 
-## Xen Installation
-Although we do not completely support it, the image can be converted and run on Xen Servers. A sample config is provided on [xen-config](./xen-config).
+## VirtualBox installation
+
+Convert the image to VDI:
+
+>qemu-img convert -O vdi images/click-on-osv.img images/click-on-osv.vdi
+
+Then create a VM:
+- type Linux, 64-bit, with the VDI as its disk on a SATA controller;
+- serial port COM1 enabled, to see the console.
+
+Set up the network adapters:
+- **Adapter 1** is management: connect it to a host-only network;
+- the other adapters are router ports: attach them where the traffic is, with promiscuous mode set to *Allow All*;
+- use the **virtio-net** type on all adapters.
+
+You can also generate an `.ova` with `osv/scripts/gen-vbox-ova.sh`, which needs VirtualBox installed.
+
+## Xen installation
+
+The qcow2 image can be used on Xen. A sample config is in [xen-config](./xen-config), but Xen is not fully supported.
 
 # Use
-After installing the VM, access the console and find the management IP.
 
+After the VM starts, the console shows the management IP:
 ```
-root@acerPC:/home/leonardo/NFV_Proj# virsh start click-on-osv ; virsh console click-on-osv
-Domain click-on-osv started
-
-Connected to domain click-on-osv
-Escape character is ^]
-OSv v0.24-362-g85d9b49
-1 CPUs detected
-Firmware vendor: SeaBIOS
-bsd: initializing - done
-VFS: mounting ramfs at /
-VFS: mounting devfs at /dev
-net: initializing - done
-eth0: ethernet address: 52:54:00:d4:0f:26
-...
-[I/196 dhcp]: Configuring eth0: ip 192.168.100.211 subnet mask 255.255.255.0 gateway 192.168.100.1 MTU 1500
-Running from /init/30-auto-00: /libhttpserver.so &!
-could not load libicuuc.so.52
-could not load libicui18n.so.52
-could not load libicudata.so.52
-could not load libssl.so.1.0.0
-could not load libcrypto.so.1.0.0
+OSv v0.24-2087-g063a3f20
+eth0: 10.0.2.15
+Booted up in 0.00 ms
+Cmdline: /cli
+Rest API server running on port 8000
 /#
+```
+In this example the GUI is at http://10.0.2.15:8000. Only eth0 gets an IP; eth1 and eth2 stay free for Click.
+
+Click starts when you ask for it, from the GUI, the CLI or the REST API. It runs the function in `/func.click`.
+
+### Web interface
+
+The Click tab (`/dashboard/click/`) is an extension of OSv's web interface. It shows:
+- the running VNF (based on the ETSI NFV header of the function);
+- lifecycle buttons for Click (start, stop, restart) and the VM (reboot, shutdown);
+- CPU, disk, memory and network statistics;
+- an editor for the function, with:
+  - **Update NF** (stop, save, start);
+  - upload of a file;
+  - an **Example** selector that loads one of the functions in `/click_confs`;
+- Click's log, with its errors.
+
+### Console (CLI)
 
 ```
-In this example, the management IP is 192.168.100.211. The web interface will be available in http://192.168.100.211:8000
+click                 status (running?, loaded function)
+click list            example functions in /click_confs
+click load firewall   copy /click_confs/firewall.click to /func.click
+click start | stop | restart
+click show            print /func.click
+click metrics | log
+```
 
-### Web Interface
-The Click web interface is a extension of OSv's web interface. A new tab is created with functions that can be used to control Click. Those same functions are available on the REST Api. If the Click module has not been compiled, this interface will be unavailable. In this tab, the user has access to statistics, lifecycle control, a simple VNF editor and a log from the currently running Click instance.
+### REST API
 
-#### Lifecycle control:
-There are functions for start, stop and reset the Click instance or the entire VM.
+The API is under `/click_plugin`:
 
-#### Statistics and VNF info:
-There are also information on the VNF being executed (based on ETSI NFV specification), and statistics about CPU, disk, memory and NICS being used.
+| Method | Path | Does |
+|---|---|---|
+| GET | `version` | Plugin version |
+| GET | `running` | Whether Click is running |
+| POST | `start` | Start Click |
+| POST | `stop` | Stop Click |
+| GET | `read_file` | Read the function |
+| POST | `write_file` | Write the function (`?path=&content=`) |
+| GET | `vnf_identification` | VNF header of the function |
+| GET | `metrics` | CPU, disk, memory and network statistics |
+| GET | `log` | Click's log |
+
+It is documented in Swagger at `/dashboard/swagger/`. Click's ControlSocket listens on port 8001 (`telnet <ip> 8001`, then `read c0.count`).
+
+> The link speed used for the "Net RX/TX" percentages is 1 Gbit/s by default. Change it with the environment variable `CLICK_LINK_SPEED_BPS`, for example by booting with `--env=CLICK_LINK_SPEED_BPS=10000000000`.

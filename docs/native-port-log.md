@@ -75,7 +75,7 @@ A small C API (`include/osvnet.h`) built against the kernel headers. Click inclu
 
 - Handlers: `count`, `bytes`, `errors`, `dropped`, `mac`, `mtu`, `ifindex`, `reset_counts`.
 - The capture elements set the MAC header and the packet type annotations, like Click's `FromDevice`.
-- **Threading:** the driver thread calls `notify()`, which calls `Task::reschedule()`. When called from a non-Click thread, Click puts the task on the thread's pending list under a spinlock and calls `RouterThread::wake()` (checked in `lib/task.cc`, `Task::add_pending`), so this is safe. The task keeps rescheduling itself while frames are waiting.
+- **Threading:** the driver thread must not touch Click's scheduler. Each capture element owns an `eventfd` in Click's select loop. The driver thread's `notify()` writes it only when the element has armed it, that is, when its queue had run empty. The router thread then runs `selected()`, which reschedules the task. The task keeps running while frames are waiting. (The first version called `Task::reschedule()` from the driver thread and crashed; see 5.1.)
 - **Zero-copy RX:** `Packet::make(data, len, destructor, cookie)`; the destructor calls `osvnet_frame_free(cookie)`, which frees the mbuf and gives the buffer back to the driver.
 - **TX copies** for now, which is simpler and safe across threads. Zero-copy TX (`m_extadd` with a destructor that kills the Packet) is a later optimization.
 
@@ -129,9 +129,44 @@ OSv starts DHCP on every interface, which would send OSv's own DHCPDISCOVER fram
 - **Net metrics read 0** with test traffic (about 50 kbit/s is 0.005% of 1 Gbit/s). Not a bug, but it hid whether the computation was right. The link speed can now be set (`CLICK_LINK_SPEED_BPS`), which also solves A12; with 100 kbit/s the test traffic reads 44%.
 - **Wrong attribution, corrected:** item C2 above was first blamed on OSv in `rebuild-2026.md`; the documents now point to the real cause.
 
-(Continued as the work progresses.)
 
-## 6. Notes for later
+### 5.2 GUI, CLI and packaging
+
+| # | Step | Result |
+|---|---|---|
+| 14 | Web GUI from the user's osv-gui fork (Click tab), as a submodule of OSv (`modules/httpserver-html5-gui/osv-gui`, branch `osv-native`). The dashboard code was reviewed and fixed (G1 to G9 in legacy-defects.md) | Click tab works with the native plugin |
+| 15 | Browser testing: headless Chromium through Playwright in the build chroot (`tests/gui_flow.py`, `tests/gui_shot.py`). A screenshot showed the example row overlapping the editor (G9) | after the fix, no overlap; flow "load example, Update NF, Stop NF" passes with no page errors |
+| 16 | Example selector in the editor: lists `/click_confs` through OSv's file API and loads the chosen function into the editor (applied with Update NF) | done |
+| 17 | `click` command in the console CLI (`osv/modules/cli/commands/click.lua`): status, start, stop, restart, log, metrics, show, list, load | done; tested on the serial console (`tests/cli_click.sh`) |
+| 18 | click-on-osv: `build-rootless.sh` (Ubuntu 24.04 chroot, no root), `build.sh` (host with OSv dependencies), `tests/run-qemu.sh` (eth0 management, eth1/eth2 on UDP sockets, `-cpu max` without KVM), `tests/run-all.sh` | done |
+| 19 | Clean-up of the new branches (section 6) | done |
+| 20 | Clean clone from GitHub, build and all tests | see section 7 |
+
+Problems found in this phase:
+
+- **Playwright waits.** `networkidle` never happens because the GUI polls all the time; wait for `load` and for specific elements. `<option>` elements never count as visible, so wait for `state="attached"`.
+- **The editor layout (G9).** The box header floats. The textarea started behind it and was pushed down by it, so it overflowed its row, and the row below was drawn on top of it. Fix: clear the float and lay the box out as a flex column.
+- **Upstream GUI bug found by the browser test:** `BatchRequests.reject` used an undefined `err`, so a failed batch threw `err is not defined` instead of reporting the error.
+
+## 6. Clean-up
+
+The old code stays on the 2017 branches and tags (`master`, `testes`, `testes-v1`), which were not changed. No repository was deleted or renamed, so links into them keep working. On the new branches:
+
+- **click-on-osv `osv-native`:**
+  - the `osv-dpdk` submodule is gone, and the repository [lmarcuzzo/osv-dpdk](https://github.com/lmarcuzzo/osv-dpdk) is only needed by the 2017 version;
+  - the 2017 binaries are gone: `images/click-on-osv.img` and `.ova` (DPDK build) and `click-on-osv.qemu`. The image is now a build output and is not committed, because each build would add about 20 MB to the history (B5);
+  - the DPDK build instructions are replaced.
+- **click `osv-native`:**
+  - the upstream `elements/local` elements that the 2017 DHCP commit had deleted are restored (C7);
+  - the generated `dhcp-uelem.*` and `dhcp-umain.cc` files are removed;
+  - `configure` is regenerated with autoconf 2.69, the version upstream uses, so it differs from upstream only in the `osv` parts.
+- **osv-gui `osv-native`:**
+  - upstream files that were changed in 2017 without effect are restored: a `console.log` in the threads graph, commented debug logs, whitespace;
+  - the unused `logo_osv_bkp.png` is removed;
+  - the page title no longer has the 2017 test VM name.
+- **osv `upstream-2026`:** `modules/click/usr.manifest` is generated by the build and is no longer tracked.
+
+## 8. Notes for later
 
 - **10 Gb NICs on native Linux:** OSv has drivers for virtio-net, vmxnet3 and ENA only, not for Intel ixgbe/i40e/ice. On a Linux host with a 10G NIC, the OSv VM should get virtio-net backed by vhost-net or vhost-user, bridged or switched to the physical NIC. Passing the NIC itself to OSv (PCI passthrough, SR-IOV) would need a new OSv driver. Because Click hooks in at the `ifnet` level, it works with any OSv driver.
 - **Offloads:** if the host backend gives the guest large GSO/LRO frames (vnet_hdr with guest TSO), the router ports would see frames larger than the MTU. To be checked; the likely fix is to disable guest offloads on router ports.

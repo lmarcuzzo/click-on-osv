@@ -1,10 +1,8 @@
 [submodule "click"]
 	path = click
 	url = https://github.com/lmarcuzzo/click
+	branch = osv-native
 [submodule "osv"]
 	path = osv
 	url = https://github.com/lmarcuzzo/osv
-[submodule "osv-dpdk"]
-	path = osv-dpdk
-	url = https://github.com/lmarcuzzo/osv-dpdk
-	branch = osv-head
+	branch = upstream-2026
