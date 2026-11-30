@@ -36,7 +36,9 @@ net_up() {
         ip link add brcob$i type bridge ageing_time 0 mcast_snooping 0
         ip link set brcob$i up
     done
-    ip link add ga type veth peer name ga-br
+    # One Tx queue per pktgen thread (GEN_CPU_LIST), so they do not share a queue lock.
+    local nq; nq=$(echo ${GEN_CPU_LIST:-0} | wc -w)
+    ip link add ga numtxqueues $nq numrxqueues $nq type veth peer name ga-br numtxqueues $nq numrxqueues $nq
     ip link add gb type veth peer name gb-br
     ip link set ga netns $NS_A; ip link set gb netns $NS_B
     ip link set ga-br master brcob0 up
@@ -253,18 +255,25 @@ gen_run() {
     local size=$1 pps=$2 secs=$3 dmac=$4 sip=$5 dip=$6 tx0 rx0 tx1 rx1
     tx0=$(tx_count); rx0=$(rx_count)
     if [ "${GEN:-pktgen}" = pktgen ]; then
-        local t=kpktgend_${GEN_CPU:-0}
-        pgset $t rem_device_all
-        pgset $t add_device ga
-        pgset ga count 0
-        pgset ga clone_skb 0
-        pgset ga pkt_size $((size - 4))
-        if [ "$pps" -gt 0 ]; then pgset ga ratep $pps; else pgset ga delay 0; fi
-        pgset ga dst_mac $dmac
-        pgset ga src_min $sip; pgset ga src_max $sip
-        pgset ga dst_min $dip; pgset ga dst_max $dip
-        pgset ga udp_src_min 9; pgset ga udp_src_max 9
-        pgset ga udp_dst_min 9; pgset ga udp_dst_max 9
+        # One pktgen thread per core of GEN_CPU_LIST, each on its own Tx
+        # queue of ga (device ga@i); a fixed rate is split among them.
+        local cpus=(${GEN_CPU_LIST:-0}) i d n
+        n=${#cpus[@]}
+        for c in "${cpus[@]}"; do pgset kpktgend_$c rem_device_all; done
+        for i in $(seq 0 $((n - 1))); do
+            d=ga@$i
+            pgset kpktgend_${cpus[$i]} add_device $d
+            pgset $d count 0
+            pgset $d clone_skb 0
+            pgset $d pkt_size $((size - 4))
+            if [ "$pps" -gt 0 ]; then pgset $d ratep $(( (pps + n - 1) / n )); else pgset $d delay 0; fi
+            pgset $d queue_map_min $i; pgset $d queue_map_max $i
+            pgset $d dst_mac $dmac
+            pgset $d src_min $sip; pgset $d src_max $sip
+            pgset $d dst_min $dip; pgset $d dst_max $dip
+            pgset $d udp_src_min 9; pgset $d udp_src_max 9
+            pgset $d udp_dst_min 9; pgset $d udp_dst_max 9
+        done
         nsA sh -c "echo start > $PG/pgctrl" &
         local g=$!
         sleep $secs
