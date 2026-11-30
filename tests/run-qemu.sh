@@ -21,7 +21,7 @@ if [ -n "${2:-}" ]; then
   "$(dirname "$0")/../osv/scripts/imgedit.py" setargs "$TMP" "$2"
 fi
 # CONSOLE_INPUT=0: console output only (for VMs started in the background;
-# feeding them /dev/null or /dev/zero would reach the OSv CLI as input).
+# with /dev/zero as stdin the OSv CLI got an endless input and the VM stalled).
 if [ "${CONSOLE_INPUT:-1}" = 0 ]; then SERIAL="-serial file:/dev/stdout"; else SERIAL="-serial stdio"; fi
 if [ -w /dev/kvm ]; then ACCEL="-enable-kvm -cpu host"; else ACCEL="-cpu max"; fi
 # QEMU runs in the background (stdin kept) so that the trap can stop it when

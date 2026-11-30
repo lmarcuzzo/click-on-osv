@@ -5,9 +5,9 @@
 #      seletor de exemplos, Load example, Update NF (para, grava, inicia), Stop NF.
 #      VM iniciada com tests/run-qemu.sh (GUI em 127.0.0.1:18000).
 # Usage/Uso: python gui_flow.py <screenshot.png>   (pip install playwright; playwright install --with-deps chromium)
-import asyncio, sys
+import asyncio, os, sys
 from playwright.async_api import async_playwright
-B = "http://127.0.0.1:18000"
+B = "http://127.0.0.1:" + os.environ.get("REST_PORT", "18000")
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
