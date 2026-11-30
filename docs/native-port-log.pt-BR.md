@@ -170,6 +170,29 @@ O código antigo continua nos branches e tags de 2017 (`master`, `testes`, `test
   - o título da página não tem mais o nome da VM de teste de 2017.
 - **osv `upstream-2026`:** o `modules/click/usr.manifest` é gerado pelo build e não é mais versionado.
 
+## 7. Verificação a partir de um clone limpo
+
+O workspace usado no desenvolvimento tinha restos (árvores já configuradas, builds anteriores) que podem esconder problemas. Por isso o resultado foi conferido do jeito que um usuário novo o obteria: um clone novo do GitHub, compilado com o `build-rootless.sh` num chroot Ubuntu 24.04 novo, criado pelo próprio script.
+
+```
+git clone --recursive -b osv-native https://github.com/lmarcuzzo/click-on-osv
+cd click-on-osv
+./build-rootless.sh
+tests/run-all.sh images/click-on-osv.img
+```
+
+O que isso encontrou, em ordem:
+
+| # | Problema | Causa | Correção |
+|---|---|---|---|
+| 1 | O build falhou: `--enable-osv requires OSV_SDK` | Num clone novo o `configure.in` pode ficar mais novo que o `configure`; o Makefile do Click rodou de novo o autoconf e o configure, e essa segunda rodada perdeu o `OSV_SDK` (5.1) | `OSV_SDK` virou variável preciosa no `configure` do Click; o módulo do OSv chama o make do Click com `AUTOCONF=:` |
+| 2 | Os testes de REST, GUI e CLI falharam depois do tráfego | Scripts de teste: a VM em segundo plano lia `/dev/zero` como entrada do console, e matar o `run-qemu.sh` deixava o QEMU na porta 18000 | `CONSOLE_INPUT=0` (console só como saída); o `run-qemu.sh` para o QEMU quando é morto |
+| 3 | O `run-all.sh` não acusava nada mesmo quando tudo falhava | Ele sempre saía com código 0 | Ele confere os resultados e mostra `PASS`, ou `FAIL` com código 1 |
+| 4 | Cerca de 1 rodada em 6: o OSv abortava no `/click_plugin/start` | Corrida no carregador ELF do OSv entre o início da CLI e os plugins do httpserver (N5 em legacy-defects.pt-BR.md). Achada repetindo o teste de REST até falhar e lendo a VM parada com o gdbstub do QEMU e o `scripts/loader.py` do OSv (`osv syms`, `bt`, `osv info threads`) | `core/elf.cc`: cada `init_library()` adiado pega a lista da sua própria carga |
+| 5 | Uma VM morta travava o teste de REST | `curl` sem timeout | Timeout de 30 s em todas as requisições |
+
+Resultado depois das correções: o clone limpo compila, e o `tests/run-all.sh` passa em REST (tráfego encaminhado da eth1 para a eth2, métricas, identificação VNF, parada, função com erro no log), GUI (exemplos, Load example, Update NF, Stop NF, sem erros na página) e CLI (comandos `click`). O teste de REST passou 20 vezes seguidas com a correção do carregador (antes: 2 abortos em 11 rodadas).
+
 ## 8. Notas para depois
 
 - **Placas de 10 Gb em Linux nativo:** o OSv só tem drivers para virtio-net, vmxnet3 e ENA, não para Intel ixgbe/i40e/ice. Num host Linux com placa de 10G, a VM do OSv deve receber virtio-net com backend vhost-net ou vhost-user, em bridge ou switch com a placa física. Entregar a própria placa ao OSv (PCI passthrough, SR-IOV) exigiria um driver novo no OSv. Como o Click se conecta no nível da `ifnet`, ele funciona com qualquer driver do OSv.
