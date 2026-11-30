@@ -1,20 +1,41 @@
 #!/bin/bash
-# [en] End-to-end test through the REST API (VM started with tests/run-qemu.sh):
-#      uploads /func.click, starts Click, injects traffic on DPDK port 0 and
-#      checks it comes out on port 1.
-# [pt] Teste ponta a ponta pela API REST (VM iniciada com tests/run-qemu.sh):
-#      grava /func.click, inicia o Click, injeta trafego na porta DPDK 0 e
-#      confere a saida na porta 1.
-B=http://127.0.0.1:18000/click_plugin
-for i in $(seq 60); do curl -s -m 2 $B/version >/dev/null && break; sleep 1; done
+# [en] End-to-end test through the click_plugin REST API (VM started with
+#      tests/run-qemu.sh): uploads a function to /func.click, starts Click,
+#      injects traffic on eth1 and checks it comes out on eth2, reads metrics,
+#      VNF identification and log, stops Click, then checks that a broken
+#      function is reported through /click_plugin/log.
+# [pt] Teste ponta a ponta pela API REST do click_plugin (VM iniciada com
+#      tests/run-qemu.sh): grava uma funcao em /func.click, inicia o Click,
+#      injeta trafego na eth1 e confere a saida na eth2, le metricas,
+#      identificacao VNF e log, para o Click e confere que uma funcao com erro
+#      aparece em /click_plugin/log.
+B=http://127.0.0.1:${REST_PORT:-18000}/click_plugin
+D=$(dirname "$0")
+for i in $(seq 90); do curl -s -m 2 $B/version >/dev/null && break; sleep 1; done
 echo "version: $(curl -s $B/version)"
 echo "running: $(curl -s $B/running)"
-CONF='c0::Counter; FromDPDKDevice(0)->c0->ToDPDKDevice(1); FromDPDKDevice(1)->Discard;'
+CONF='//VNF_HEADER
+//VNF_VERSION: 1.0
+//VNF_ID:6adb06e8-2cfb-491a-bebd-f5cb87830b28
+//VNF_PROVIDER:Test
+//VNF_NAME:REST test
+//VNF_RELEASE_DATE:2026-11-30 00-00-00
+//VNF_RELEASE_VERSION:1.0
+//VNF_RELEASE_LIFESPAN:2027-11-30 00-00
+//VNF_DESCRIPTION: Forward eth1 to eth2
+FromOSvDevice(eth1) -> c0 :: Counter -> ToOSvDevice(eth2);
+FromOSvDevice(eth2) -> Discard;'
 echo "write: $(curl -s -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode "content=$CONF")"
-echo "read: $(curl -s $B/read_file)"
-echo "start: $(curl -s -X POST $B/start)"
-sleep 3; echo "running: $(curl -s $B/running)"
-python3 $(dirname $0)/traffic.py 20 1
+echo "read: $(curl -s $B/read_file | tail -c 80)"
+echo "start: $(curl -s -m 30 -X POST $B/start)"
+echo "running: $(curl -s $B/running)"
+echo "vnf: $(curl -s $B/vnf_identification)"
+curl -s $B/metrics >/dev/null
+python3 $D/traffic.py 20 1
 echo "metrics: $(curl -s $B/metrics)"
-echo "stop: $(curl -s -m 20 -X POST $B/stop)"
+echo "stop: $(curl -s -m 30 -X POST $B/stop)"
+echo "running: $(curl -s $B/running)"
+echo "write bad: $(curl -s -X POST -G $B/write_file --data-urlencode path=/func.click --data-urlencode 'content=FromOSvDevice(eth9) -> Discard;')"
+echo "start bad: $(curl -s -m 30 -X POST $B/start)"
+echo "log: $(curl -s $B/log)"
 echo "running: $(curl -s $B/running)"
