@@ -10,10 +10,12 @@ English: [README_en.md](README_en.md)
 
 - A **eth0** é a interface de gerência. Ela recebe IP por DHCP e atende a API REST, a interface web (porta 8000) e o ControlSocket do Click (porta 8001). A imagem boota com `--dhcp-iface=eth0 --plain-iface=eth1,eth2`: só a eth0 roda DHCP, e eth1/eth2 não negociam offloads com o host (quadros completos, como o Click precisa).
 - **eth1, eth2, ...** são portas do roteador, sem IP. A função abre cada uma pelo nome:
-  - `FromOSvDevice(eth1)` assume a entrada da porta;
+  - `FromOSvDevice(eth1)` assume a entrada da porta (`FromOSvDevice(eth1, POLL 20)`: polling adaptativo na recepção, veja abaixo);
   - `ToOSvDevice(eth2)` transmite por ela;
   - `ToOSvHost` / `FromOSvHost` trocam pacotes com a pilha do próprio OSv.
-- Sem tráfego, o Click dorme: não há polling nem consumo de CPU.
+- Sem tráfego, o Click dorme. Por padrão as portas funcionam por interrupção; com `POLL <µs>`, o driver continua consultando o anel de recepção por esse tempo depois que ele esvazia (menos interrupções e saídas de VM sob carga) e devolve a CPU quando o tráfego para.
+
+O que mudou na versão nativa v2 (otimizações do caminho de dados) está em [docs/release-native-v2.pt-BR.md](docs/release-native-v2.pt-BR.md); o desempenho e como ele é medido, em [docs/benchmark.pt-BR.md](docs/benchmark.pt-BR.md).
 
 O projeto, cada passo do porte e os problemas encontrados estão em [docs/native-port-log.pt-BR.md](docs/native-port-log.pt-BR.md). Os defeitos da versão de 2017 e o que foi feito com cada um estão em [docs/legacy-defects.pt-BR.md](docs/legacy-defects.pt-BR.md).
 

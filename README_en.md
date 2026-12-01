@@ -10,10 +10,12 @@ Português: [README.md](README.md)
 
 - **eth0** is the management interface. It gets an IP by DHCP and serves the REST API, the web GUI (port 8000) and Click's ControlSocket (port 8001). The image boots with `--dhcp-iface=eth0 --plain-iface=eth1,eth2`: only eth0 runs DHCP, and eth1/eth2 negotiate no offloads with the host (complete frames, as Click needs).
 - **eth1, eth2, ...** are router ports, with no IP. A function opens them by name:
-  - `FromOSvDevice(eth1)` takes over the port's input;
+  - `FromOSvDevice(eth1)` takes over the port's input (`FromOSvDevice(eth1, POLL 20)`: adaptive receive polling, see below);
   - `ToOSvDevice(eth2)` transmits on it;
   - `ToOSvHost` / `FromOSvHost` exchange packets with OSv's own stack.
-- Click sleeps when there is no traffic: no polling and no CPU in use.
+- Click sleeps when there is no traffic. By default the ports are interrupt driven; with `POLL <µs>` the driver keeps checking the receive ring for that long after it empties (fewer interrupts and VM exits under load) and gives the CPU back when traffic stops.
+
+What changed in native v2 (data path optimizations) is in [docs/release-native-v2.md](docs/release-native-v2.md); performance and how it is measured in [docs/benchmark.md](docs/benchmark.md).
 
 The design, each step of the port and the problems found are in [docs/native-port-log.md](docs/native-port-log.md). Defects of the 2017 version and what was done about each are in [docs/legacy-defects.md](docs/legacy-defects.md).
 
